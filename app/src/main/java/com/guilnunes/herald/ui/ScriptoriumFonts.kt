@@ -23,8 +23,11 @@ object ScriptoriumFonts {
     /** Literata: long-form reading. */
     val reading = variable(R.font.literata, 400, 600)
 
-    /** Grenze Gotisch: display only, never below the title size. */
-    val display = variable(R.font.grenze_gotisch, 500, 600)
+    /** Courier Prime (card catalog variant): display only, never below the title size. */
+    val display = FontFamily(
+        Font(R.font.courier_prime, FontWeight.Normal),
+        Font(R.font.courier_prime_bold, FontWeight.Bold),
+    )
 
     /** Atkinson Hyperlegible Mono: call numbers, identifiers, codes. */
     val mono = variable(R.font.atkinson_hyperlegible_mono, 400, 500)

@@ -2,7 +2,7 @@ name: Build APK
 
 on:
   push:
-    branches: [main]
+    branches: [main, 'variant/**']
   pull_request:
   workflow_dispatch:
 
@@ -58,3 +58,13 @@ jobs:
         run: |
           TAG="v1.0.${{ github.run_number }}"
           gh release create "$TAG" Herald.apk --title "Herald $TAG" --notes "Built from ${GITHUB_SHA::7}. Install Herald.apk on your phone." --latest
+
+      - name: Publish variant preview
+        if: startsWith(github.ref, 'refs/heads/variant/') && env.HERALD_KEYSTORE_PATH != ''
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          NAME="${GITHUB_REF_NAME#variant/}"
+          TAG="preview-${NAME}-${{ github.run_number }}"
+          cp Herald.apk "Herald-${NAME}.apk"
+          gh release create "$TAG" "Herald-${NAME}.apk" --prerelease --title "Herald ${NAME} preview (${{ github.run_number }})" --notes "Design Appraisal preview, not a release. Installs next to Herald as a separate app. Built from ${GITHUB_SHA::7}."

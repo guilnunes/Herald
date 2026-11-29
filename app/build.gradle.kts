@@ -12,7 +12,7 @@ android {
     compileSdk = 35
 
     defaultConfig {
-        applicationId = "com.guilnunes.herald"
+        applicationId = "com.guilnunes.herald.catalog"
         minSdk = 26
         targetSdk = 35
         versionCode = ciVersionCode
