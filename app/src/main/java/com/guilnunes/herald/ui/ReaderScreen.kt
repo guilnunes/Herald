@@ -70,6 +70,7 @@ import androidx.compose.foundation.gestures.animateScrollBy
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.TextStyle
+import digital.brander.theme.herald.armatureReadingStyle
 import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontStyle
@@ -139,7 +140,7 @@ fun ReaderScreen(vm: MainViewModel) {
             }
             if (st.gate == null && st.aside != null) {
                 Surface(color = MaterialTheme.colorScheme.tertiaryContainer, modifier = Modifier.fillMaxWidth()) {
-                    Text(highlight(st.aside!!, null, st.asideWord), Modifier.padding(16.dp), style = MaterialTheme.typography.bodyLarge)
+                    Text(highlight(st.aside!!, null, st.asideWord), Modifier.padding(16.dp), style = ReadingStyle)
                 }
             }
 
@@ -295,7 +296,7 @@ private fun PageBody(st: PlayerState, engine: Engine) {
                         item, if (current) st else null,
                         onLaid = if (current) { c, l -> tracker.item = i; tracker.textCoords = c; tracker.textLayout = l } else null,
                     ) { engine.moveTo(i) }
-                    is NoteItem -> Text(item.text, style = MaterialTheme.typography.bodyLarge, fontStyle = FontStyle.Italic,
+                    is NoteItem -> Text(item.text, style = ReadingStyle, fontStyle = FontStyle.Italic,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         modifier = Modifier.fillMaxWidth().clickable { engine.moveTo(i) }.padding(horizontal = 20.dp, vertical = 8.dp))
                     is TableItem -> TableBlock(item, current, st, onOpen = { engine.moveTo(i) }, onRow = { r -> engine.speakTableRow(i, r) })
@@ -319,8 +320,8 @@ private fun TextBlock(
         Kind.H1 -> MaterialTheme.typography.headlineMedium.copy(fontWeight = FontWeight.Bold, fontSize = 30.sp, lineHeight = 38.sp)
         Kind.H2 -> MaterialTheme.typography.headlineSmall.copy(fontWeight = FontWeight.Bold, fontSize = 26.sp, lineHeight = 34.sp)
         Kind.H3 -> MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.SemiBold)
-        Kind.QUOTE -> MaterialTheme.typography.bodyLarge.copy(fontStyle = FontStyle.Italic)
-        else -> MaterialTheme.typography.bodyLarge
+        Kind.QUOTE -> ReadingStyle.copy(fontStyle = FontStyle.Italic)
+        else -> ReadingStyle
     }
     val top = when (item.kind) { Kind.H1 -> 24.dp; Kind.H2 -> 18.dp; Kind.H3 -> 12.dp; else -> 6.dp }
     // Plain holders: reporting position must not cause recompositions.
@@ -344,6 +345,9 @@ private fun TextBlock(
         )
     }
 }
+
+/** Literata reading style (Armature, Scriptorium fonts.reading): running text only. Headings, tables, cards, code and controls stay on the UI face. */
+private val ReadingStyle: TextStyle = armatureReadingStyle(ScriptoriumFonts.reading)
 
 @Composable
 private fun highlight(text: String, sentence: IntRange?, word: IntRange?): AnnotatedString {

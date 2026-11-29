@@ -1,4 +1,4 @@
-// Brander :: herald (Scriptorium family). Built with Armature engine 1.2.0. Generated, do not edit.
+// Brander :: herald (Scriptorium family). Built with Armature engine 1.3.0. Generated, do not edit.
 package digital.brander.theme.herald
 
 import android.os.Build
