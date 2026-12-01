@@ -30,7 +30,10 @@ import java.util.Locale
 
 enum class Status { IDLE, LOADING, PLAYING, PAUSED, AWAITING, FINISHED }
 
-enum class GateKind { TABLE, CHILD, CODE }
+enum class GateKind { TABLE, CHILD, CODE, NEXT }
+
+/** A playlist being played: [index] is the position of the page currently open. */
+data class PlaylistRun(val playlistId: String, val name: String, val pageIds: List<String>, val index: Int)
 
 data class Gate(
     val item: Int,
@@ -73,6 +76,9 @@ data class PlayerState(
     val percent: Int = 0,
     val loadingBlocks: Int = 0,
     val message: String? = null,
+    /** Playlist being played, if any, and the position in it ("3 of 9"). */
+    val playlistName: String? = null,
+    val playlistPosition: String? = null,
 ) {
     val sectionTitle: String?
         get() {
@@ -101,6 +107,9 @@ class Engine(private val context: Context, private val repo: Repository) {
     private var afterAside: (() -> Unit)? = null
     private var asideId: String? = null
     private var pendingChild: Script? = null
+    private var run: PlaylistRun? = null
+    private var pendingNext: Script? = null
+    private var pendingNextIndex = -1
     private var loadJob: Job? = null
     private var ttsReady = false
     private var pendingSpeak: (() -> Unit)? = null
@@ -156,6 +165,27 @@ class Engine(private val context: Context, private val repo: Repository) {
 
     fun open(pageId: String, autoplay: Boolean = true) {
         val id = TextUtil.normalizeId(pageId)
+        if (stack.firstOrNull()?.script?.pageId != id || run?.pageIds?.getOrNull(run!!.index) != id) run = null
+        openPage(id, autoplay)
+    }
+
+    /** Plays a playlist from [start]. Between pages Herald asks Read or Skip and gives the listening time. */
+    fun playPlaylist(playlistId: String, name: String, pageIds: List<String>, start: Int = 0) {
+        if (pageIds.isEmpty()) return
+        val i = start.coerceIn(0, pageIds.size - 1)
+        val id = TextUtil.normalizeId(pageIds[i])
+        val sameRunAndPage = run?.playlistId == playlistId && stack.firstOrNull()?.script?.pageId == id
+        run = PlaylistRun(playlistId, name, pageIds.map { TextUtil.normalizeId(it) }, i)
+        if (sameRunAndPage) {
+            publish()
+            if (_state.value.status != Status.PLAYING) play()
+            return
+        }
+        stack.clear()
+        openPage(id, autoplay = true)
+    }
+
+    private fun openPage(id: String, autoplay: Boolean) {
         if (stack.firstOrNull()?.script?.pageId == id) {
             if (autoplay && _state.value.status != Status.PLAYING) play()
             return
@@ -163,7 +193,7 @@ class Engine(private val context: Context, private val repo: Repository) {
         stopSpeech()
         stack.clear()
         loadJob?.cancel()
-        update { PlayerState(status = Status.LOADING, rate = rate, crumbs = emptyList()) }
+        update { PlayerState(status = Status.LOADING, rate = rate, crumbs = emptyList()).withRun() }
         loadJob = scope.launch {
             try {
                 val script = repo.load(id) { n -> update { copy(loadingBlocks = n) } }
@@ -204,6 +234,8 @@ class Engine(private val context: Context, private val repo: Repository) {
         stopSpeech()
         saveProgress()
         stack.clear()
+        run = null
+        pendingNext = null
         update { PlayerState(rate = rate) }
         abandonFocus()
     }
@@ -312,6 +344,13 @@ class Engine(private val context: Context, private val repo: Repository) {
         update { copy(gate = null, aside = null, asideWord = null, status = Status.PLAYING) }
         requestFocus()
         onPlaybackStarted?.invoke()
+        if (gate.kind == GateKind.NEXT) {
+            val next = pendingNext
+            val index = pendingNextIndex
+            pendingNext = null
+            if (yes && next != null) startRunPage(next, index) else offerNext(index + 1)
+            return
+        }
         if (!yes) { advanceItem(); return }
         when (val item = f.script.items[gate.item]) {
             is TableItem -> { f.expansion = TableSummary.summarize(item); f.sentence = 0; speakCurrent() }
@@ -447,7 +486,57 @@ class Engine(private val context: Context, private val repo: Repository) {
         repo.updatePercent(f.script.pageId, 100)
         val wasPlaying = _state.value.status == Status.PLAYING
         update { copy(status = Status.FINISHED, percent = 100, sentenceRange = null, wordRange = null) }
-        if (wasPlaying) speakAside("End of ${f.script.title}.") {}
+        val r = run
+        if (wasPlaying && r != null) speakAside("End of ${f.script.title}.") { offerNext(r.index + 1) }
+        else if (wasPlaying) speakAside("End of ${f.script.title}.") {}
+    }
+
+    // ---------------------------------------------------------------- playlists
+
+    /** Loads playlist page [index] and asks Read or Skip, with its listening time. */
+    private fun offerNext(index: Int) {
+        val r = run ?: return
+        if (index >= r.pageIds.size) {
+            update { copy(status = Status.FINISHED) }
+            speakAside("End of the playlist ${r.name}.") {}
+            return
+        }
+        update { copy(status = Status.PLAYING, aside = "Checking the next page…") }
+        val gen = generation
+        scope.launch {
+            val next = try { repo.load(r.pageIds[index]) } catch (e: Exception) {
+                if (e is kotlinx.coroutines.CancellationException) throw e
+                null
+            }
+            if (gen != generation || run !== r) return@launch
+            if (next == null) {
+                speakAside("Page ${index + 1} of the playlist can't be loaded right now, so I'm skipping it.") { offerNext(index + 1) }
+                return@launch
+            }
+            pendingNext = next
+            pendingNextIndex = index
+            val m = next.minutes(_state.value.rate)
+            val label = "Next in ${r.name}, ${index + 1} of ${r.pageIds.size}: ${next.title}. About $m ${if (m == 1) "minute" else "minutes"}. Read or skip?"
+            showGate(Gate(-1, GateKind.NEXT, label, "Read", minutes = m))
+        }
+    }
+
+    private fun startRunPage(script: Script, index: Int) {
+        val r = run ?: return
+        run = r.copy(index = index)
+        stack.clear()
+        repo.markOpened(script, repo.library.page(script.pageId)?.icon)
+        val saved = repo.prefs.position(script.pageId).coerceIn(0, maxOf(0, script.items.size - 1))
+        stack += Frame(script, saved)
+        update { copy(status = Status.PLAYING, lang = repo.prefs.lang(script.pageId), sentenceRange = null, wordRange = null) }
+        applyVoice()
+        publish()
+        speakAside("${script.title}.") { speakCurrent() }
+    }
+
+    private fun PlayerState.withRun(): PlayerState {
+        val r = run
+        return copy(playlistName = r?.name, playlistPosition = r?.let { "${it.index + 1} of ${it.pageIds.size}" })
     }
 
     private fun onUtteranceDone(id: String?) {
@@ -522,7 +611,7 @@ class Engine(private val context: Context, private val repo: Repository) {
                 expansion = f.expansion,
                 expansionIndex = f.sentence,
                 sentenceRange = if (f.expansion != null) null else sentenceRange,
-            )
+            ).withRun()
         }
         repo.updatePercent(base.script.pageId, percent(base))
     }

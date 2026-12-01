@@ -188,6 +188,10 @@ private fun ReaderHeader(st: PlayerState, onBack: () -> Unit, onSection: () -> U
             Row(verticalAlignment = Alignment.CenterVertically) {
                 IconButton(onClick = onBack) { Icon(Icons.AutoMirrored.Filled.ArrowBack, "Back") }
                 Column(Modifier.weight(1f)) {
+                    if (st.playlistName != null) {
+                        Text("${st.playlistName} · ${st.playlistPosition}", style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.primary, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    }
                     if (st.crumbs.size > 1) {
                         Text(st.crumbs.dropLast(1).joinToString(" › ") { it.title } + " ›", style = MaterialTheme.typography.bodyMedium,
                             color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)

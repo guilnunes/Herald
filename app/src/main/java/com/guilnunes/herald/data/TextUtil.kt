@@ -16,6 +16,16 @@ object TextUtil {
         return normalizeId(match.value)
     }
 
+    /** Every Notion page id in shared text, in order, without duplicates (sharing several links at once). */
+    fun extractPageIds(shared: String): List<String> =
+        shared.trim().split(Regex("\\s+"))
+            .filter { "notion" in it || ID_REGEX.containsMatchIn(it) }
+            .mapNotNull { token ->
+                val path = token.substringBefore('?').substringBefore('#')
+                ID_REGEX.findAll(path).lastOrNull()?.let { normalizeId(it.value) }
+            }
+            .distinct()
+
     fun normalizeId(id: String): String {
         val hex = id.replace("-", "").lowercase()
         if (hex.length != 32) return id

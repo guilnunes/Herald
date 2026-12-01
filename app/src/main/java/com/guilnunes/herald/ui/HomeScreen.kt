@@ -6,6 +6,7 @@ import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -16,6 +17,8 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Pause
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Search
@@ -28,6 +31,8 @@ import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
+import androidx.compose.material3.Tab
+import androidx.compose.material3.TabRow
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -50,6 +55,10 @@ fun HomeScreen(vm: MainViewModel) {
     val search by vm.search.collectAsStateWithLifecycle()
     val saved by vm.repo.saved.collectAsStateWithLifecycle()
     val player by vm.engine.state.collectAsStateWithLifecycle()
+    val lib by vm.library.collectAsStateWithLifecycle()
+    val libraryIds = remember(lib) { lib.pages.map { it.id }.toSet() }
+    val tab by vm.tab.collectAsStateWithLifecycle()
+    val working by vm.working.collectAsStateWithLifecycle()
     var forget by remember { mutableStateOf<SavedPage?>(null) }
 
     Surface(Modifier.fillMaxSize()) {
@@ -58,6 +67,20 @@ fun HomeScreen(vm: MainViewModel) {
                 Text("Herald", style = MaterialTheme.typography.headlineMedium, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
                 IconButton(onClick = { vm.go(Screen.SETUP) }) { Icon(Icons.Filled.Settings, "Settings") }
             }
+            TabRow(selectedTabIndex = tab.ordinal) {
+                HomeTab.entries.forEach { t ->
+                    Tab(selected = t == tab, onClick = { vm.selectTab(t) }, modifier = Modifier.height(56.dp),
+                        text = { Text(t.label, style = MaterialTheme.typography.titleMedium) })
+                }
+            }
+            working?.let { w ->
+                Text(w, Modifier.padding(start = 20.dp, top = 8.dp), style = MaterialTheme.typography.bodyMedium)
+                LinearProgressIndicator(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp))
+            }
+            when (tab) {
+                HomeTab.LIBRARY -> LibraryTab(vm, Modifier.weight(1f))
+                HomeTab.PLAYLISTS -> PlaylistsTab(vm, Modifier.weight(1f))
+                HomeTab.SEARCH -> Column(Modifier.weight(1f)) {
             OutlinedTextField(
                 value = search.query,
                 onValueChange = vm::onQuery,
@@ -90,11 +113,24 @@ fun HomeScreen(vm: MainViewModel) {
                     item { Header(if (search.results.isEmpty()) "" else "Recently edited in Notion") }
                 }
                 items(search.results, key = { "r" + it.id }) { p ->
-                    PageRow(icon = p.icon, title = p.title, subtitle = p.lastEdited.take(10), percent = null,
-                        modifier = Modifier.clickable { vm.openPage(p.id) })
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Column(Modifier.weight(1f)) {
+                            PageRow(icon = p.icon, title = p.title, subtitle = p.lastEdited.take(10), percent = null,
+                                modifier = Modifier.clickable { vm.openPage(p.id) })
+                        }
+                        if (p.id in libraryIds) {
+                            Icon(Icons.Filled.Check, "In library", Modifier.padding(horizontal = 14.dp).size(28.dp), tint = MaterialTheme.colorScheme.primary)
+                        } else {
+                            IconButton(onClick = { vm.addToLibrary(listOf(p.id)) }, modifier = Modifier.size(56.dp)) {
+                                Icon(Icons.Filled.Add, "Add to library", Modifier.size(28.dp))
+                            }
+                        }
+                    }
                 }
                 if (!search.loading && search.error == null && search.results.isEmpty() && search.query.isNotBlank()) {
                     item { Text("No pages found. Is the page connected to Herald?", Modifier.padding(20.dp), style = MaterialTheme.typography.bodyMedium) }
+                }
+            }
                 }
             }
 
@@ -143,7 +179,8 @@ private fun MiniPlayer(vm: MainViewModel) {
             horizontalArrangement = Arrangement.spacedBy(12.dp)) {
             Column(Modifier.weight(1f)) {
                 Text(st.script?.title ?: "", style = MaterialTheme.typography.titleMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                Text(listOfNotNull(st.sectionTitle, "${st.percent}%").joinToString(" · "), style = MaterialTheme.typography.bodyMedium, maxLines = 1)
+                Text(listOfNotNull(st.playlistPosition?.let { "${st.playlistName} $it" }, st.sectionTitle, "${st.percent}%").joinToString(" · "),
+                    style = MaterialTheme.typography.bodyMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
             }
             IconButton(onClick = vm.engine::togglePlay, modifier = Modifier.size(56.dp)) {
                 Icon(if (st.status == Status.PLAYING) Icons.Filled.Pause else Icons.Filled.PlayArrow, "Play or pause", Modifier.size(36.dp))

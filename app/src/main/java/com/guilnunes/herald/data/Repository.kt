@@ -47,6 +47,68 @@ class Repository(context: Context, val prefs: Prefs) {
 
     private val memory = HashMap<String, Script>()
 
+    /** Pages kept in Herald and the playlists built from them. */
+    val library = Library(File(context.filesDir, "library.json"))
+
+    /** Title and icon of a page, straight from Notion. */
+    suspend fun pageRef(rawId: String): PageRef = withContext(Dispatchers.IO) {
+        val id = TextUtil.normalizeId(rawId)
+        val page = api.page(id)
+        PageRef(id, NotionText.pageTitle(page), page.str("last_edited_time") ?: "", NotionText.pageIcon(page))
+    }
+
+    /**
+     * Adds pages to the library, reading each title and icon from Notion.
+     * Returns the pages added and the ids Herald could not reach.
+     */
+    suspend fun addToLibrary(ids: List<String>, hints: Map<String, String> = emptyMap()): Pair<List<LibraryPage>, List<String>> {
+        val added = mutableListOf<LibraryPage>()
+        val failed = mutableListOf<String>()
+        val now = System.currentTimeMillis()
+        for (raw in ids.distinct()) {
+            val id = TextUtil.normalizeId(raw)
+            try {
+                val ref = pageRef(id)
+                added += LibraryPage(id, ref.title, ref.icon, now)
+            } catch (e: Exception) {
+                if (e is kotlinx.coroutines.CancellationException) throw e
+                val hint = hints[id]
+                if (hint.isNullOrBlank()) failed += id else added += LibraryPage(id, hint, null, now)
+            }
+        }
+        library.update { LibraryOps.addPages(it, added) }
+        return added to failed
+    }
+
+    /** Every page linked from a Notion page, in the order they appear. */
+    suspend fun linkedPages(rawId: String): List<LinkedPage> = withContext(Dispatchers.IO) {
+        val id = TextUtil.normalizeId(rawId)
+        LinkExtractor.linkedPages(fetchTree(id) {}, id)
+    }
+
+    /**
+     * Creates a playlist that follows a Notion page, or re-syncs it when one already exists for that page.
+     * Returns the playlist and the number of linked pages Herald could not reach.
+     */
+    suspend fun syncFromNotion(sourceRawId: String): Pair<Playlist, Int> {
+        val sourceId = TextUtil.normalizeId(sourceRawId)
+        val source = pageRef(sourceId)
+        val links = linkedPages(sourceId)
+        val (added, failed) = addToLibrary(links.map { it.id }, links.associate { it.id to it.titleHint })
+        val okIds = links.map { it.id }.filter { id -> added.any { it.id == id } }
+        val existing = library.data.value.playlists.firstOrNull { it.sourcePageId == sourceId }
+        val playlistId = existing?.id ?: run {
+            var created: Playlist? = null
+            library.update { d -> LibraryOps.createPlaylist(d, source.title, sourcePageId = sourceId).also { created = it.second }.first }
+            created!!.id
+        }
+        library.update { d ->
+            val renamed = LibraryOps.rename(d, playlistId, source.title)
+            LibraryOps.setSyncedPages(renamed, playlistId, okIds, System.currentTimeMillis())
+        }
+        return library.playlist(playlistId)!! to failed.size
+    }
+
     private fun loadIndex(): List<SavedPage> =
         runCatching { json.decodeFromString<List<SavedPage>>(indexFile.readText()) }.getOrDefault(emptyList())
 
