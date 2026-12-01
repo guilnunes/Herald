@@ -17,7 +17,9 @@ Every push to `main` builds, tests, signs and publishes a new release with GitHu
 
 ## Features
 
-- Search any connected page, or share a page from the Notion app to Herald.
+- Search any connected page, or share a page from the Notion app to Herald. Shared links go into the library (several links at once work too).
+- Library, Playlists and Search tabs. Build playlists by hand (reorder, remove), or turn any Notion page into a playlist of the pages it links to (mentions, links, link-to-page blocks and child pages, tables included). That playlist follows the Notion page: edit the page, then tap Sync.
+- Playing a playlist: before each page Herald says what comes next and how long it takes, then asks Read or Skip.
 - Plays with the screen off, with controls on the lock screen, notification, headphones and Bluetooth.
 - Speed control, skip by paragraph or by section, tap any paragraph to jump there.
 - Own reading view: page title, current section and completion percentage always on top; current sentence highlighted and current word underlined.

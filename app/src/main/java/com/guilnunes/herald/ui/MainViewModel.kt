@@ -4,6 +4,7 @@ import android.app.Application
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.guilnunes.herald.HeraldApp
+import com.guilnunes.herald.data.LibraryOps
 import com.guilnunes.herald.data.PageRef
 import com.guilnunes.herald.data.TextUtil
 import kotlinx.coroutines.Job
@@ -13,6 +14,8 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.launch
 
 enum class Screen { SETUP, HOME, READER }
+
+enum class HomeTab(val label: String) { LIBRARY("Library"), PLAYLISTS("Playlists"), SEARCH("Search") }
 
 data class SearchState(
     val query: String = "",
@@ -39,6 +42,84 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
 
     private var searchJob: Job? = null
 
+    val library = repo.library.data
+
+    private val _tab = MutableStateFlow(if (repo.library.data.value.pages.isEmpty()) HomeTab.SEARCH else HomeTab.LIBRARY)
+    val tab: StateFlow<HomeTab> = _tab
+
+    /** Playlist open in the Playlists tab, or null for the list of playlists. */
+    private val _openPlaylist = MutableStateFlow<String?>(null)
+    val openPlaylist: StateFlow<String?> = _openPlaylist
+
+    /** Short description of library work in progress ("Adding 2 pages…"), shown as a progress bar. */
+    private val _working = MutableStateFlow<String?>(null)
+    val working: StateFlow<String?> = _working
+
+    fun selectTab(t: HomeTab) { _tab.value = t }
+    fun showPlaylist(id: String?) { _openPlaylist.value = id }
+
+    private fun toast(msg: String) =
+        android.widget.Toast.makeText(getApplication(), msg, android.widget.Toast.LENGTH_LONG).show()
+
+    private fun work(label: String, block: suspend () -> Unit) {
+        viewModelScope.launch {
+            _working.value = label
+            try { block() } catch (e: Exception) {
+                if (e is kotlinx.coroutines.CancellationException) throw e
+                toast(e.message ?: "Something went wrong.")
+            } finally { _working.value = null }
+        }
+    }
+
+    fun addToLibrary(ids: List<String>) = work(if (ids.size == 1) "Adding to library…" else "Adding ${ids.size} pages…") {
+        val (added, failed) = repo.addToLibrary(ids)
+        toast(when {
+            added.isEmpty() -> "Herald can't see that page. In Notion, add the Herald connection to it or a page above it."
+            failed.isNotEmpty() -> "Added ${added.size}. ${failed.size} couldn't be reached."
+            added.size == 1 -> "Added to library: ${added[0].title}"
+            else -> "Added ${added.size} pages to the library."
+        })
+    }
+
+    fun removeFromLibrary(id: String) { repo.library.update { LibraryOps.removePage(it, id) } }
+
+    fun createPlaylist(name: String, firstPage: String? = null): String {
+        var id = ""
+        repo.library.update { d ->
+            val (next, pl) = LibraryOps.createPlaylist(d, name)
+            id = pl.id
+            if (firstPage != null) LibraryOps.addToPlaylist(next, pl.id, firstPage) else next
+        }
+        return id
+    }
+
+    fun renamePlaylist(id: String, name: String) { repo.library.update { LibraryOps.rename(it, id, name) } }
+    fun deletePlaylist(id: String) {
+        repo.library.update { LibraryOps.deletePlaylist(it, id) }
+        if (_openPlaylist.value == id) _openPlaylist.value = null
+    }
+    fun addToPlaylist(playlistId: String, pageId: String) { repo.library.update { LibraryOps.addToPlaylist(it, playlistId, pageId) } }
+    fun removeFromPlaylist(playlistId: String, index: Int) { repo.library.update { LibraryOps.removeFromPlaylist(it, playlistId, index) } }
+    fun movePlaylistItem(playlistId: String, from: Int, to: Int) { repo.library.update { LibraryOps.move(it, playlistId, from, to) } }
+
+    /** Turns a Notion page into a playlist of the pages it links to (or re-syncs that playlist). */
+    fun syncFromNotion(sourcePageId: String) = work("Reading the links on that page…") {
+        val (pl, failed) = repo.syncFromNotion(sourcePageId)
+        _tab.value = HomeTab.PLAYLISTS
+        _openPlaylist.value = pl.id
+        toast(buildString {
+            append("${pl.name}: ${pl.pageIds.size} ${if (pl.pageIds.size == 1) "page" else "pages"}.")
+            if (failed > 0) append(" $failed linked ${if (failed == 1) "page" else "pages"} Herald can't see.")
+        })
+    }
+
+    fun playPlaylist(id: String, start: Int = 0) {
+        val pl = repo.library.playlist(id) ?: return
+        if (pl.pageIds.isEmpty()) { toast("This playlist is empty."); return }
+        engine.playPlaylist(pl.id, pl.name, pl.pageIds, start)
+        _screen.value = Screen.READER
+    }
+
     init { if (repo.prefs.token != null) runSearch("", immediate = true) }
 
     fun go(s: Screen) { _screen.value = s }
@@ -48,10 +129,13 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         _screen.value = Screen.READER
     }
 
+    /** A Notion link shared to Herald goes into the library (several links at once are fine). */
     fun handleShared(text: String): Boolean {
-        val id = TextUtil.extractPageId(text) ?: return false
-        if (repo.prefs.token == null) return false
-        openPage(id)
+        val ids = TextUtil.extractPageIds(text)
+        if (ids.isEmpty() || repo.prefs.token == null) return false
+        _screen.value = Screen.HOME
+        _tab.value = HomeTab.LIBRARY
+        addToLibrary(ids)
         return true
     }
 
