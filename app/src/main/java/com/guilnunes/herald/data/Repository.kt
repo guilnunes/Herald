@@ -35,6 +35,15 @@ class Prefs(context: Context) {
         get() = p.getBoolean("libraryMigrated", false)
         set(v) { p.edit().putBoolean("libraryMigrated", v).apply() }
 
+    /** Speech engine package chosen in Settings, or null for the phone's default engine. */
+    var ttsEngine: String?
+        get() = p.getString("ttsEngine", null)
+        set(v) { p.edit().putString("ttsEngine", v).apply() }
+
+    /** Voice chosen for a language (Android voice name), or null to let Herald pick the best offline voice. */
+    fun voice(lang: Lang): String? = p.getString("voice:${lang.name}", null)
+    fun setVoice(lang: Lang, name: String?) { p.edit().putString("voice:${lang.name}", name).apply() }
+
     fun lang(pageId: String): Lang = runCatching { Lang.valueOf(p.getString("lang:$pageId", null) ?: "EN") }.getOrDefault(Lang.EN)
     fun setLang(pageId: String, l: Lang) { p.edit().putString("lang:$pageId", l.name).apply() }
 }
