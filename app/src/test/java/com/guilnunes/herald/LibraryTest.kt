@@ -88,3 +88,16 @@ class LibraryTest {
         assertEquals(listOf("s"), data.playlists.map { it.id })
     }
 }
+
+class LibraryTitleTest {
+    @Test
+    fun addPagesReplacesUntitledWithRealTitleAndKeepsOrder() {
+        val a = "423fa617-db4f-8115-a650-c9a8780b4627"
+        val b = "41efa617-db4f-8183-bd38-ece36ec0a567"
+        var d = LibraryOps.addPages(LibraryData(), listOf(LibraryPage(a, "Untitled", addedAt = 1), LibraryPage(b, "B", addedAt = 2)))
+        d = LibraryOps.addPages(d, listOf(LibraryPage(a, "Research index", "📚", 1)))
+        assertEquals(listOf(b, a), d.pages.map { it.id })
+        assertEquals("Research index", d.pages[1].title)
+        assertEquals("📚", d.pages[1].icon)
+    }
+}

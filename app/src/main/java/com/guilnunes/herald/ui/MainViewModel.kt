@@ -109,7 +109,10 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         _openPlaylist.value = pl.id
         toast(buildString {
             append("${pl.name}: ${pl.pageIds.size} ${if (pl.pageIds.size == 1) "page" else "pages"}.")
-            if (failed > 0) append(" $failed linked ${if (failed == 1) "page" else "pages"} Herald can't see.")
+            if (failed > 0) {
+                append(" $failed linked ${if (failed == 1) "page" else "pages"} Herald can't see.")
+                repo.lastError?.let { append(" $it") }
+            }
         })
     }
 
@@ -120,7 +123,12 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         _screen.value = Screen.READER
     }
 
-    init { if (repo.prefs.token != null) runSearch("", immediate = true) }
+    init {
+        if (repo.prefs.token != null) {
+            runSearch("", immediate = true)
+            viewModelScope.launch { runCatching { repo.repairTitles() } }
+        }
+    }
 
     fun go(s: Screen) { _screen.value = s }
 
