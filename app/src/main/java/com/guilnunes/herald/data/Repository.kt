@@ -30,6 +30,11 @@ class Prefs(context: Context) {
     fun position(pageId: String): Int = p.getInt("pos:$pageId", 0)
     fun setPosition(pageId: String, item: Int) { p.edit().putInt("pos:$pageId", item).apply() }
 
+    /** True once the pages read before the library existed were copied into it. */
+    var libraryMigrated: Boolean
+        get() = p.getBoolean("libraryMigrated", false)
+        set(v) { p.edit().putBoolean("libraryMigrated", v).apply() }
+
     fun lang(pageId: String): Lang = runCatching { Lang.valueOf(p.getString("lang:$pageId", null) ?: "EN") }.getOrDefault(Lang.EN)
     fun setLang(pageId: String, l: Lang) { p.edit().putString("lang:$pageId", l.name).apply() }
 }
@@ -50,6 +55,32 @@ class Repository(context: Context, val prefs: Prefs) {
     /** Pages kept in Herald and the playlists built from them. */
     val library = Library(File(context.filesDir, "library.json"))
 
+    init {
+        // Pages read before v1.0.21 lived only in the offline list. Copy them into the library once.
+        if (!prefs.libraryMigrated) {
+            val old = _saved.value.sortedBy { it.lastOpened }.map { LibraryPage(it.id, it.title, it.icon, it.lastOpened) }
+            library.update { LibraryOps.addPages(it, old) }
+            prefs.libraryMigrated = true
+        }
+    }
+
+    /** Library titles follow the page: whenever a page is read, its library entry gets the current title and icon. */
+    private fun syncLibraryEntry(id: String, title: String, icon: String?) {
+        val entry = library.page(id) ?: return
+        if (title.isBlank() || (entry.title == title && (icon == null || entry.icon == icon))) return
+        library.update { LibraryOps.addPages(it, listOf(LibraryPage(id, title, icon ?: entry.icon, entry.addedAt))) }
+    }
+
+    /** Re-reads titles for library pages that show as Untitled or blank. Returns how many were fixed. */
+    suspend fun repairTitles(): Int {
+        var fixed = 0
+        for (p in library.data.value.pages.filter { isPlaceholder(it.title) }) {
+            val ref = runCatching { pageRef(p.id) }.getOrNull() ?: continue
+            if (!isPlaceholder(ref.title)) { syncLibraryEntry(p.id, ref.title, ref.icon); fixed++ }
+        }
+        return fixed
+    }
+
     /** Title and icon of a page, straight from Notion. */
     suspend fun pageRef(rawId: String): PageRef = withContext(Dispatchers.IO) {
         val id = TextUtil.normalizeId(rawId)
@@ -61,7 +92,12 @@ class Repository(context: Context, val prefs: Prefs) {
      * Adds pages to the library, reading each title and icon from Notion.
      * Returns the pages added and the ids Herald could not reach.
      */
+    /** Last Notion error met while adding pages, shown to the user when some pages fail. */
+    var lastError: String? = null
+        private set
+
     suspend fun addToLibrary(ids: List<String>, hints: Map<String, String> = emptyMap()): Pair<List<LibraryPage>, List<String>> {
+        lastError = null
         val added = mutableListOf<LibraryPage>()
         val failed = mutableListOf<String>()
         val now = System.currentTimeMillis()
@@ -69,11 +105,19 @@ class Repository(context: Context, val prefs: Prefs) {
             val id = TextUtil.normalizeId(raw)
             try {
                 val ref = pageRef(id)
-                added += LibraryPage(id, ref.title, ref.icon, now)
+                val hint = hints[id]
+                val title = if (isPlaceholder(ref.title) && !hint.isNullOrBlank() && !isPlaceholder(hint)) hint else ref.title
+                added += LibraryPage(id, title, ref.icon, now)
             } catch (e: Exception) {
                 if (e is kotlinx.coroutines.CancellationException) throw e
+                lastError = e.message
                 val hint = hints[id]
-                if (hint.isNullOrBlank()) failed += id else added += LibraryPage(id, hint, null, now)
+                when {
+                    hint != null && !isPlaceholder(hint) -> added += LibraryPage(id, hint, null, now)
+                    // A page linked from a playlist source stays in the playlist; its title heals when it is read.
+                    id in hints -> { added += LibraryPage(id, "Untitled", null, now); failed += id }
+                    else -> failed += id
+                }
             }
         }
         library.update { LibraryOps.addPages(it, added) }
@@ -163,11 +207,16 @@ class Repository(context: Context, val prefs: Prefs) {
             throw NotionException("You're offline and this page isn't saved yet.")
         }
         val edited = page.str("last_edited_time") ?: ""
-        if (!forceRefresh && local != null && local.lastEdited == edited) return@withContext local
+        val icon = NotionText.pageIcon(page)
+        if (!forceRefresh && local != null && local.lastEdited == edited) {
+            syncLibraryEntry(id, local.title, icon)
+            return@withContext local
+        }
         var count = 0
         val tree = fetchTree(id) { count += it; onProgress(count) }
         val script = ScriptBuilder(id, NotionText.pageTitle(page), edited).build(tree)
         store(script)
+        syncLibraryEntry(id, script.title, icon)
         script
     }
 
@@ -188,4 +237,6 @@ class Repository(context: Context, val prefs: Prefs) {
             if (childId != null) node.copy(children = fetchTree(childId, onBlocks)) else node
         }
     }
+
+    private fun isPlaceholder(t: String) = t.isBlank() || t.equals("Untitled", ignoreCase = true)
 }
