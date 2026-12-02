@@ -6,6 +6,13 @@ import android.content.Intent
 import android.net.Uri
 import android.provider.Settings
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.material.icons.filled.PlayArrow
+import androidx.compose.material3.RadioButton
+import androidx.compose.runtime.DisposableEffect
+import com.guilnunes.herald.data.Lang
+import com.guilnunes.herald.player.VoiceCatalog
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -123,12 +130,7 @@ fun SettingsScreen(vm: MainViewModel) {
 
                 HorizontalDivider()
                 // ------------------------------------------------ Voice
-                SectionTitle("Voice")
-                Text(
-                    "Herald uses the phone's own offline voices. Install or update English and Portuguese (Brazil) voices in Android's text-to-speech settings.",
-                    style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-                OutlinedButton(onClick = { openTtsSettings(ctx) }, modifier = Modifier.fillMaxWidth().height(56.dp)) { Text("Text-to-speech settings") }
+                VoiceSection(vm)
 
                 HorizontalDivider()
                 // ------------------------------------------------ About
@@ -206,3 +208,139 @@ private fun openTtsSettings(ctx: Context) {
 
 private fun version(ctx: Context): String =
     runCatching { ctx.packageManager.getPackageInfo(ctx.packageName, 0).versionName }.getOrNull()?.let { "v$it" } ?: ""
+
+// ---------------------------------------------------------------- Voice
+
+@Composable
+private fun VoiceSection(vm: MainViewModel) {
+    val ctx = LocalContext.current
+    val catalog = remember { VoiceCatalog(ctx) }
+    DisposableEffect(Unit) { onDispose { catalog.close() } }
+    var engine by remember { mutableStateOf(vm.repo.prefs.ttsEngine) }
+    LaunchedEffect(engine) { catalog.load(engine) }
+    val engines by catalog.engines.collectAsStateWithLifecycle()
+    val defaultEngine by catalog.defaultEngine.collectAsStateWithLifecycle()
+    val voices by catalog.voices.collectAsStateWithLifecycle()
+    val loading by catalog.loading.collectAsStateWithLifecycle()
+    var pickEngine by remember { mutableStateOf(false) }
+    var pickVoiceFor by remember { mutableStateOf<Lang?>(null) }
+    var chosen by remember { mutableStateOf(Lang.entries.associateWith { vm.repo.prefs.voice(it) }) }
+
+    fun engineLabel(pkg: String?): String {
+        val def = engines.firstOrNull { it.pkg == defaultEngine }?.label
+        return if (pkg == null) "Phone default" + (def?.let { " ($it)" } ?: "") else engines.firstOrNull { it.pkg == pkg }?.label ?: pkg
+    }
+
+    SectionTitle("Voice")
+    Text("Speech engine", style = MaterialTheme.typography.titleMedium)
+    OutlinedButton(onClick = { pickEngine = true }, modifier = Modifier.fillMaxWidth().heightIn(min = 56.dp)) {
+        Text(engineLabel(engine), style = MaterialTheme.typography.bodyLarge)
+    }
+    Lang.entries.forEach { lang ->
+        val name = chosen[lang]
+        val label = name?.let { n -> voices[lang]?.firstOrNull { it.name == n }?.label ?: n } ?: "Automatic (best offline voice)"
+        Text(if (lang == Lang.EN) "English voice" else "Portuguese (Brazil) voice", style = MaterialTheme.typography.titleMedium)
+        OutlinedButton(onClick = { pickVoiceFor = lang }, enabled = !loading, modifier = Modifier.fillMaxWidth().heightIn(min = 56.dp)) {
+            Text(if (loading) "Loading voices…" else label, style = MaterialTheme.typography.bodyLarge)
+        }
+    }
+    Text(
+        "Want more natural voices? Install a free offline engine with neural voices (Kokoro or Piper), then pick it above. " +
+            "SherpaTTS is on F-Droid; VoxSherpa is on GitHub and Google Play.",
+        style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant,
+    )
+    Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+        OutlinedButton(onClick = { open(ctx, "https://f-droid.org/packages/org.woheller69.ttsengine/") }, modifier = Modifier.weight(1f).heightIn(min = 56.dp)) {
+            Text("SherpaTTS")
+        }
+        OutlinedButton(onClick = { open(ctx, "https://github.com/CodeBySonu95/VoxSherpa-TTS/releases") }, modifier = Modifier.weight(1f).heightIn(min = 56.dp)) {
+            Text("VoxSherpa")
+        }
+    }
+    OutlinedButton(onClick = { openTtsSettings(ctx) }, modifier = Modifier.fillMaxWidth().heightIn(min = 56.dp)) { Text("Android text-to-speech settings") }
+
+    if (pickEngine) {
+        ChoiceDialog(
+            title = "Speech engine",
+            options = listOf<String?>(null) + engines.map { it.pkg },
+            selected = engine,
+            label = { engineLabel(it) },
+            detail = { if (it == null) "Whatever Android uses for all apps" else null },
+            onPick = { pkg ->
+                pickEngine = false
+                if (pkg != engine) {
+                    engine = pkg
+                    vm.repo.prefs.ttsEngine = pkg
+                    Lang.entries.forEach { vm.repo.prefs.setVoice(it, null) } // voice names belong to one engine
+                    chosen = Lang.entries.associateWith { null }
+                    vm.engine.reloadVoiceSettings()
+                }
+            },
+            onDismiss = { pickEngine = false },
+        )
+    }
+    pickVoiceFor?.let { lang ->
+        val list = voices[lang].orEmpty()
+        ChoiceDialog(
+            title = if (lang == Lang.EN) "English voice" else "Portuguese (Brazil) voice",
+            options = listOf<String?>(null) + list.map { it.name },
+            selected = chosen[lang],
+            label = { n -> if (n == null) "Automatic" else list.first { it.name == n }.label },
+            detail = { n -> if (n == null) "Best offline voice of this engine" else list.first { it.name == n }.detail },
+            empty = "This engine has no ${if (lang == Lang.EN) "English" else "Portuguese"} voice. Pick another engine or install voices.",
+            onPreview = { n -> catalog.preview(lang, n) },
+            onPick = { n ->
+                catalog.stopPreview()
+                pickVoiceFor = null
+                vm.repo.prefs.setVoice(lang, n)
+                chosen = chosen + (lang to n)
+                vm.engine.reloadVoiceSettings()
+            },
+            onDismiss = { catalog.stopPreview(); pickVoiceFor = null },
+        )
+    }
+}
+
+/** A list of choices with radio buttons; each row may offer a ▶ sample. */
+@Composable
+private fun <T> ChoiceDialog(
+    title: String,
+    options: List<T>,
+    selected: T,
+    label: (T) -> String,
+    detail: (T) -> String?,
+    onPick: (T) -> Unit,
+    onDismiss: () -> Unit,
+    empty: String? = null,
+    onPreview: ((T) -> Unit)? = null,
+) {
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text(title) },
+        text = {
+            Column(Modifier.verticalScroll(rememberScrollState())) {
+                options.forEach { o ->
+                    Row(
+                        Modifier.fillMaxWidth().clickable { onPick(o) }.padding(vertical = 6.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        RadioButton(selected = o == selected, onClick = { onPick(o) })
+                        Column(Modifier.weight(1f)) {
+                            Text(label(o), style = MaterialTheme.typography.bodyLarge)
+                            detail(o)?.let { Text(it, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant) }
+                        }
+                        if (onPreview != null) {
+                            IconButton(onClick = { onPreview(o) }, modifier = Modifier.size(56.dp)) {
+                                Icon(Icons.Filled.PlayArrow, "Play a sample", Modifier.size(32.dp))
+                            }
+                        }
+                    }
+                }
+                if (options.size <= 1 && empty != null) {
+                    Text(empty, style = MaterialTheme.typography.bodyMedium, modifier = Modifier.padding(top = 8.dp))
+                }
+            }
+        },
+        confirmButton = { TextButton(onClick = onDismiss) { Text("Close") } },
+    )
+}

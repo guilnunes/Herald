@@ -130,31 +130,53 @@ class Engine(private val context: Context, private val repo: Repository) {
         }
         .build()
 
-    private val tts: TextToSpeech = TextToSpeech(context.applicationContext) { status ->
-        scope.launch {
-            ttsReady = status == TextToSpeech.SUCCESS
-            if (!ttsReady) {
-                update { copy(message = "Text-to-speech isn't available. Install Speech Services by Google from the Play Store.") }
-            } else {
-                tts.setAudioAttributes(attrs)
-                applyVoice()
-                pendingSpeak?.invoke()
-                pendingSpeak = null
-            }
+    private val progress = object : UtteranceProgressListener() {
+        override fun onStart(utteranceId: String?) {}
+        override fun onDone(utteranceId: String?) { scope.launch { onUtteranceDone(utteranceId) } }
+        @Deprecated("Deprecated in Java")
+        override fun onError(utteranceId: String?) { scope.launch { onUtteranceDone(utteranceId) } }
+        override fun onError(utteranceId: String?, errorCode: Int) { scope.launch { onUtteranceDone(utteranceId) } }
+        override fun onRangeStart(utteranceId: String?, start: Int, end: Int, frame: Int) {
+            scope.launch { onRange(utteranceId, start, end) }
         }
     }
 
-    init {
-        tts.setOnUtteranceProgressListener(object : UtteranceProgressListener() {
-            override fun onStart(utteranceId: String?) {}
-            override fun onDone(utteranceId: String?) { scope.launch { onUtteranceDone(utteranceId) } }
-            @Deprecated("Deprecated in Java")
-            override fun onError(utteranceId: String?) { scope.launch { onUtteranceDone(utteranceId) } }
-            override fun onError(utteranceId: String?, errorCode: Int) { scope.launch { onUtteranceDone(utteranceId) } }
-            override fun onRangeStart(utteranceId: String?, start: Int, end: Int, frame: Int) {
-                scope.launch { onRange(utteranceId, start, end) }
+    /** Engine package the current [tts] was built with (null = phone default). */
+    private var enginePkg: String? = repo.prefs.ttsEngine
+    private var tts: TextToSpeech = buildTts(enginePkg)
+
+    private fun buildTts(pkg: String?): TextToSpeech {
+        lateinit var t: TextToSpeech
+        val onInit = TextToSpeech.OnInitListener { status ->
+            scope.launch {
+                if (t !== tts) return@launch
+                ttsReady = status == TextToSpeech.SUCCESS
+                if (!ttsReady) {
+                    update { copy(message = "Text-to-speech isn't available. Install Speech Services by Google from the Play Store, or pick another engine in Settings.") }
+                } else {
+                    t.setAudioAttributes(attrs)
+                    applyVoice()
+                    pendingSpeak?.invoke()
+                    pendingSpeak = null
+                }
             }
-        })
+        }
+        t = if (pkg == null) TextToSpeech(context.applicationContext, onInit) else TextToSpeech(context.applicationContext, onInit, pkg)
+        t.setOnUtteranceProgressListener(progress)
+        return t
+    }
+
+    /** Applies the engine and voices chosen in Settings. Switching engine pauses reading. */
+    fun reloadVoiceSettings() {
+        val pkg = repo.prefs.ttsEngine
+        if (pkg != enginePkg) {
+            pause()
+            val old = tts
+            ttsReady = false
+            enginePkg = pkg
+            tts = buildTts(pkg)
+            runCatching { old.stop(); old.shutdown() }
+        } else applyVoice()
     }
 
     private inline fun update(f: PlayerState.() -> PlayerState) { _state.value = _state.value.f() }
@@ -649,8 +671,14 @@ class Engine(private val context: Context, private val repo: Repository) {
         if (res == TextToSpeech.LANG_MISSING_DATA || res == TextToSpeech.LANG_NOT_SUPPORTED) {
             update { copy(message = "No ${_state.value.lang.label} voice installed. Add it in Android Settings › Text-to-speech.") }
         }
-        // Prefer the best offline voice for the language.
         val voices: Set<Voice> = runCatching { tts.voices }.getOrNull().orEmpty()
+        // The voice picked in Settings wins; otherwise prefer the best offline voice for the language.
+        val chosen = repo.prefs.voice(_state.value.lang)?.let { name -> voices.firstOrNull { it.name == name } }
+        if (chosen != null) {
+            tts.voice = chosen
+            tts.setSpeechRate(_state.value.rate)
+            return
+        }
         voices.filter { it.locale.language == locale.language && (it.locale.country == locale.country || it.locale.country.isEmpty()) }
             .filter { !it.isNetworkConnectionRequired && TextToSpeech.Engine.KEY_FEATURE_NOT_INSTALLED !in it.features.orEmpty() }
             .maxByOrNull { it.quality * 10 - it.latency }
