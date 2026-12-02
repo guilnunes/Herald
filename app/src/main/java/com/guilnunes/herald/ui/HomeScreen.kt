@@ -7,6 +7,9 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -69,8 +72,9 @@ fun HomeScreen(vm: MainViewModel) {
             }
             TabRow(selectedTabIndex = tab.ordinal) {
                 HomeTab.entries.forEach { t ->
-                    Tab(selected = t == tab, onClick = { vm.selectTab(t) }, modifier = Modifier.height(56.dp),
-                        text = { Text(t.label, style = MaterialTheme.typography.titleMedium) })
+                    Tab(selected = t == tab, onClick = { vm.selectTab(t) }, modifier = Modifier.heightIn(min = 56.dp)) {
+                        TabLabel(t.label)
+                    }
                 }
             }
             working?.let { w ->
@@ -147,6 +151,22 @@ fun HomeScreen(vm: MainViewModel) {
             dismissButton = { TextButton(onClick = { forget = null }) { Text("Cancel") } },
         )
     }
+}
+
+/** Tab label on one line: keeps the user's text size and only shrinks a long word as far as needed to fit. */
+@Composable
+private fun TabLabel(label: String) {
+    val base = MaterialTheme.typography.titleMedium
+    var scale by remember(label) { mutableFloatStateOf(1f) }
+    Text(
+        text = label,
+        maxLines = 1,
+        softWrap = false,
+        textAlign = TextAlign.Center,
+        style = base.copy(fontSize = base.fontSize * scale),
+        onTextLayout = { r -> if (r.didOverflowWidth && scale > 0.6f) scale -= 0.05f },
+        modifier = Modifier.fillMaxWidth().padding(horizontal = 4.dp, vertical = 12.dp),
+    )
 }
 
 @Composable

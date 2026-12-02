@@ -17,6 +17,8 @@ data class LibraryPage(
     val title: String,
     val icon: String? = null,
     val addedAt: Long = 0,
+    /** True when Notion last refused Herald access to this page (not shared with the connection). */
+    val unreachable: Boolean = false,
 )
 
 /**
@@ -49,10 +51,14 @@ object LibraryOps {
         val fresh = pages.filter { it.id !in existing }.distinctBy { it.id }
         val updated = d.pages.map { old ->
             val p = pages.firstOrNull { it.id == old.id } ?: return@map old
-            old.copy(title = p.title.ifBlank { old.title }, icon = p.icon ?: old.icon)
+            old.copy(title = p.title.ifBlank { old.title }, icon = p.icon ?: old.icon, unreachable = p.unreachable)
         }
         return d.copy(pages = fresh.reversed() + updated)
     }
+
+    /** Records whether Herald could reach a page the last time it tried. */
+    fun setReachable(d: LibraryData, id: String, reachable: Boolean): LibraryData =
+        d.copy(pages = d.pages.map { if (it.id == id && it.unreachable == reachable) it.copy(unreachable = !reachable) else it })
 
     /** Removes a page from the library and from every playlist that was built by hand. */
     fun removePage(d: LibraryData, id: String): LibraryData = d.copy(
