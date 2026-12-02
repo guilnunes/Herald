@@ -67,7 +67,7 @@ class Repository(context: Context, val prefs: Prefs) {
     /** Library titles follow the page: whenever a page is read, its library entry gets the current title and icon. */
     private fun syncLibraryEntry(id: String, title: String, icon: String?) {
         val entry = library.page(id) ?: return
-        if (title.isBlank() || (entry.title == title && (icon == null || entry.icon == icon))) return
+        if (title.isBlank() || (entry.title == title && (icon == null || entry.icon == icon) && !entry.unreachable)) return
         library.update { LibraryOps.addPages(it, listOf(LibraryPage(id, title, icon ?: entry.icon, entry.addedAt))) }
     }
 
@@ -113,9 +113,9 @@ class Repository(context: Context, val prefs: Prefs) {
                 lastError = e.message
                 val hint = hints[id]
                 when {
-                    hint != null && !isPlaceholder(hint) -> added += LibraryPage(id, hint, null, now)
-                    // A page linked from a playlist source stays in the playlist; its title heals when it is read.
-                    id in hints -> { added += LibraryPage(id, "Untitled", null, now); failed += id }
+                    hint != null && !isPlaceholder(hint) -> added += LibraryPage(id, hint, null, now, unreachable = isAccessError(e))
+                    // A page linked from a playlist source stays in the playlist; its title heals once Herald can read it.
+                    id in hints -> { added += LibraryPage(id, "Untitled", null, now, unreachable = isAccessError(e)); failed += id }
                     else -> failed += id
                 }
             }
@@ -239,4 +239,40 @@ class Repository(context: Context, val prefs: Prefs) {
     }
 
     private fun isPlaceholder(t: String) = t.isBlank() || t.equals("Untitled", ignoreCase = true)
+
+    private fun isAccessError(e: Exception) = e is NotionException && (e.status == 403 || e.status == 404)
+
+    /** Result of pulling the whole library from Notion. */
+    data class RefreshReport(val pages: Int, val unreachable: Int, val failed: Int, val playlists: Int, val error: String?)
+
+    /**
+     * Brings the whole library up to date: re-syncs playlists that follow a Notion page, then checks every page,
+     * downloading the ones that changed (unchanged pages cost one small request each).
+     */
+    suspend fun refreshLibrary(onProgress: (done: Int, total: Int) -> Unit = { _, _ -> }): RefreshReport {
+        var playlists = 0
+        var error: String? = null
+        for (pl in library.data.value.playlists.filter { it.synced }) {
+            try { syncFromNotion(pl.sourcePageId!!); playlists++ } catch (e: Exception) {
+                if (e is kotlinx.coroutines.CancellationException) throw e
+                error = e.message
+            }
+        }
+        val pages = library.data.value.pages
+        var unreachable = 0
+        var failed = 0
+        pages.forEachIndexed { i, p ->
+            onProgress(i, pages.size)
+            try {
+                load(p.id)
+            } catch (e: Exception) {
+                if (e is kotlinx.coroutines.CancellationException) throw e
+                if (isAccessError(e)) {
+                    unreachable++
+                    library.update { LibraryOps.setReachable(it, p.id, false) }
+                } else { failed++; error = e.message }
+            }
+        }
+        return RefreshReport(pages.size, unreachable, failed, playlists, error)
+    }
 }

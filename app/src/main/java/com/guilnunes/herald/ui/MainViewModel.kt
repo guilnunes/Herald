@@ -121,6 +121,32 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         })
     }
 
+    private val _refreshing = MutableStateFlow(false)
+    val refreshing: StateFlow<Boolean> = _refreshing
+
+    /** Pull to refresh on the Library: re-sync playlists that follow Notion pages and update every page. */
+    fun refreshLibrary() {
+        if (_refreshing.value) return
+        viewModelScope.launch {
+            _refreshing.value = true
+            try {
+                val r = repo.refreshLibrary { done, total -> _working.value = "Updating $done of $total pages…" }
+                toast(buildString {
+                    append(if (r.pages == 1) "1 page up to date." else "${r.pages} pages checked.")
+                    if (r.playlists > 0) append(" ${r.playlists} ${if (r.playlists == 1) "playlist" else "playlists"} synced.")
+                    if (r.unreachable > 0) append(" ${r.unreachable} not shared with Herald in Notion.")
+                    if (r.failed > 0) append(" ${r.failed} couldn't update: ${r.error ?: "network error"}")
+                })
+            } catch (e: Exception) {
+                if (e is kotlinx.coroutines.CancellationException) throw e
+                toast(e.message ?: "Couldn't refresh.")
+            } finally {
+                _working.value = null
+                _refreshing.value = false
+            }
+        }
+    }
+
     fun removeFromLibrary(id: String) { repo.library.update { LibraryOps.removePage(it, id) } }
 
     fun createPlaylist(name: String, firstPage: String? = null): String {

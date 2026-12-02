@@ -6,6 +6,7 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
@@ -23,6 +24,7 @@ import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -31,6 +33,7 @@ import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -47,8 +50,17 @@ import com.guilnunes.herald.data.Playlist
 
 // ---------------------------------------------------------------- Library tab
 
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun LibraryTab(vm: MainViewModel, modifier: Modifier) {
+    val refreshing by vm.refreshing.collectAsStateWithLifecycle()
+    PullToRefreshBox(isRefreshing = refreshing, onRefresh = vm::refreshLibrary, modifier = modifier) {
+        LibraryList(vm, Modifier.fillMaxSize())
+    }
+}
+
+@Composable
+private fun LibraryList(vm: MainViewModel, modifier: Modifier) {
     val lib by vm.library.collectAsStateWithLifecycle()
     val saved by vm.repo.saved.collectAsStateWithLifecycle()
     var addTo by remember { mutableStateOf<LibraryPage?>(null) }
@@ -59,7 +71,7 @@ fun LibraryTab(vm: MainViewModel, modifier: Modifier) {
             item {
                 Text(
                     "Your library is empty.\n\nIn the Notion app, open a page, tap Share and pick Herald. " +
-                        "Or find a page in Search and tap Add.",
+                        "Or find a page in Search and tap Add.\n\nPull down here any time to update every page from Notion.",
                     Modifier.padding(20.dp), style = MaterialTheme.typography.bodyLarge,
                 )
             }
@@ -68,7 +80,13 @@ fun LibraryTab(vm: MainViewModel, modifier: Modifier) {
             val pct = saved.firstOrNull { it.id == p.id }?.percent
             ItemRow(
                 icon = p.icon, title = p.title,
-                subtitle = when { pct == null || pct == 0 -> "Not started"; pct >= 100 -> "Finished"; else -> "$pct% read" },
+                subtitle = when {
+                    p.unreachable -> "Not shared with Herald in Notion"
+                    pct == null || pct == 0 -> "Not started"
+                    pct >= 100 -> "Finished"
+                    else -> "$pct% read"
+                },
+                warn = p.unreachable,
                 onClick = { vm.openPage(p.id) },
             ) {
                 RowMenu(
@@ -208,7 +226,8 @@ private fun PlaylistDetail(vm: MainViewModel, pl: Playlist, modifier: Modifier) 
             val page = lib.pages.firstOrNull { it.id == id }
             ItemRow(
                 icon = page?.icon, title = "${i + 1}. ${page?.title ?: "Page not in library"}",
-                subtitle = "Tap to play from here",
+                subtitle = if (page?.unreachable == true) "Not shared with Herald in Notion" else "Tap to play from here",
+                warn = page?.unreachable == true,
                 onClick = { vm.playPlaylist(pl.id, i) },
             ) {
                 if (!pl.synced) {
@@ -235,7 +254,7 @@ private fun PlaylistDetail(vm: MainViewModel, pl: Playlist, modifier: Modifier) 
 // ---------------------------------------------------------------- shared pieces
 
 @Composable
-fun ItemRow(icon: String?, title: String, subtitle: String, onClick: () -> Unit, trailing: @Composable () -> Unit) {
+fun ItemRow(icon: String?, title: String, subtitle: String, onClick: () -> Unit, warn: Boolean = false, trailing: @Composable () -> Unit) {
     Row(
         Modifier.fillMaxWidth().clickable(onClick = onClick).padding(start = 20.dp, end = 4.dp, top = 12.dp, bottom = 12.dp),
         verticalAlignment = Alignment.CenterVertically,
@@ -244,7 +263,10 @@ fun ItemRow(icon: String?, title: String, subtitle: String, onClick: () -> Unit,
         Spacer(Modifier.width(12.dp))
         Column(Modifier.weight(1f)) {
             Text(title, style = MaterialTheme.typography.titleMedium, maxLines = 2, overflow = TextOverflow.Ellipsis)
-            if (subtitle.isNotBlank()) Text(subtitle, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            if (subtitle.isNotBlank()) {
+                Text(subtitle, style = MaterialTheme.typography.bodyMedium,
+                    color = if (warn) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant)
+            }
         }
         trailing()
     }

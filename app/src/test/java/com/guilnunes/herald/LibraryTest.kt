@@ -101,3 +101,18 @@ class LibraryTitleTest {
         assertEquals("📚", d.pages[1].icon)
     }
 }
+
+class LibraryReachTest {
+    @Test
+    fun unreachableFlagIsSetAndClearedByAFreshRead() {
+        val a = "423fa617-db4f-8115-a650-c9a8780b4627"
+        var d = LibraryOps.addPages(LibraryData(), listOf(LibraryPage(a, "Untitled", unreachable = true)))
+        assertTrue(d.pages[0].unreachable)
+        d = LibraryOps.setReachable(d, a, true)
+        assertEquals(false, d.pages[0].unreachable)
+        d = LibraryOps.setReachable(d, a, false)
+        d = LibraryOps.addPages(d, listOf(LibraryPage(a, "Research index")))
+        assertEquals(false, d.pages[0].unreachable)
+        assertEquals("Research index", d.pages[0].title)
+    }
+}
