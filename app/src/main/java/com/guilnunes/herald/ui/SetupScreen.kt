@@ -66,9 +66,6 @@ fun SetupScreen(vm: MainViewModel) {
             Button(onClick = { vm.saveToken(token) }, enabled = !checking, modifier = Modifier.fillMaxWidth().height(56.dp)) {
                 if (checking) CircularProgressIndicator(Modifier.padding(4.dp)) else Text("Connect")
             }
-            if (vm.repo.prefs.token != null) {
-                OutlinedButton(onClick = { vm.go(Screen.HOME) }, modifier = Modifier.fillMaxWidth()) { Text("Back") }
-            }
         }
     }
 }

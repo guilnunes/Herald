@@ -13,7 +13,14 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.launch
 
-enum class Screen { SETUP, HOME, READER }
+enum class Screen { SETUP, HOME, READER, SETTINGS }
+
+/** What the Settings screen knows about the Notion connection. */
+sealed interface Connection {
+    data object Checking : Connection
+    data class Ok(val workspace: String?, val visiblePages: Int, val more: Boolean) : Connection
+    data class Failed(val message: String) : Connection
+}
 
 enum class HomeTab(val label: String) { LIBRARY("Library"), PLAYLISTS("Playlists"), SEARCH("Search") }
 
@@ -56,6 +63,39 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     val working: StateFlow<String?> = _working
 
     fun selectTab(t: HomeTab) { _tab.value = t }
+
+    private val _connection = MutableStateFlow<Connection>(Connection.Checking)
+    val connection: StateFlow<Connection> = _connection
+
+    fun openSettings() {
+        _setupError.value = null
+        _screen.value = Screen.SETTINGS
+        checkConnection()
+    }
+
+    /** Asks Notion who this connection is and how many pages it can see. */
+    fun checkConnection() {
+        viewModelScope.launch {
+            _connection.value = Connection.Checking
+            _connection.value = try {
+                val workspace = runCatching { repo.api.workspaceName() }.getOrNull()
+                val (pages, next) = repo.api.search("")
+                Connection.Ok(workspace, pages.size, next != null)
+            } catch (e: Exception) {
+                if (e is kotlinx.coroutines.CancellationException) throw e
+                Connection.Failed(e.message ?: "Couldn't reach Notion.")
+            }
+        }
+    }
+
+    /** Forgets the secret. Library, playlists and offline copies stay on the phone. */
+    fun disconnect() {
+        engine.close()
+        repo.prefs.token = null
+        _search.value = SearchState()
+        _setupError.value = null
+        _screen.value = Screen.SETUP
+    }
     fun showPlaylist(id: String?) { _openPlaylist.value = id }
 
     private fun toast(msg: String) =
@@ -169,7 +209,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
-    fun saveToken(token: String) {
+    fun saveToken(token: String, fromSettings: Boolean = false) {
         val t = token.trim()
         if (t.isEmpty()) { _setupError.value = "Paste the token first."; return }
         val previous = repo.prefs.token
@@ -182,7 +222,10 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                 _checking.value = false
                 _search.value = SearchState(results = pages)
                 _setupError.value = if (pages.isEmpty()) "Token works, but no pages are connected yet. Do step 2, then search again." else null
-                _screen.value = Screen.HOME
+                if (fromSettings) {
+                    _screen.value = Screen.SETTINGS
+                    checkConnection()
+                } else _screen.value = Screen.HOME
             } catch (e: Exception) {
                 repo.prefs.token = previous
                 _checking.value = false

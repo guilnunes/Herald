@@ -32,6 +32,10 @@ class MainActivity : ComponentActivity() {
                 val screen by vm.screen.collectAsStateWithLifecycle()
                 when (screen) {
                     Screen.SETUP -> SetupScreen(vm)
+                    Screen.SETTINGS -> {
+                        BackHandler { vm.go(Screen.HOME) }
+                        SettingsScreen(vm)
+                    }
                     Screen.HOME -> HomeScreen(vm)
                     Screen.READER -> {
                         BackHandler { vm.go(Screen.HOME) }
