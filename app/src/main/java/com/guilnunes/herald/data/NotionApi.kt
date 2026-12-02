@@ -92,6 +92,12 @@ class NotionApi(private val token: () -> String?) {
 
     suspend fun page(id: String): JsonObject = call("GET", "pages/$id")
 
+    /** Name of the Notion workspace this connection belongs to, when Notion shares it. */
+    suspend fun workspaceName(): String? {
+        val me = call("GET", "users/me")
+        return ((me["bot"] as? JsonObject)?.str("workspace_name"))?.takeIf { it.isNotBlank() }
+    }
+
     suspend fun children(blockId: String): List<JsonObject> {
         val out = mutableListOf<JsonObject>()
         var cursor: String? = null

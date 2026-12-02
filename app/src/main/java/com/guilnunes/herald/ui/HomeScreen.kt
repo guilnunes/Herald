@@ -65,7 +65,7 @@ fun HomeScreen(vm: MainViewModel) {
         Column(Modifier.safeDrawingPadding()) {
             Row(Modifier.fillMaxWidth().padding(start = 20.dp, end = 8.dp, top = 12.dp), verticalAlignment = Alignment.CenterVertically) {
                 Text("Herald", style = MaterialTheme.typography.headlineMedium, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
-                IconButton(onClick = { vm.go(Screen.SETUP) }) { Icon(Icons.Filled.Settings, "Settings") }
+                IconButton(onClick = vm::openSettings) { Icon(Icons.Filled.Settings, "Settings") }
             }
             TabRow(selectedTabIndex = tab.ordinal) {
                 HomeTab.entries.forEach { t ->
