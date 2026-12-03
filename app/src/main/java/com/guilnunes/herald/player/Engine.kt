@@ -20,6 +20,8 @@ import com.guilnunes.herald.data.TableItem
 import com.guilnunes.herald.data.TableSummary
 import com.guilnunes.herald.data.TextItem
 import com.guilnunes.herald.data.TextUtil
+import com.guilnunes.herald.smart.SmartState
+import com.guilnunes.herald.smart.SmartSummaries
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -78,6 +80,8 @@ data class PlayerState(
     val asideWord: IntRange? = null,
     val expansion: List<String>? = null,
     val expansionIndex: Int = 0,
+    /** Name of the on-device model whose sentences open the table summary being spoken, if any. */
+    val summaryModel: String? = null,
     val gate: Gate? = null,
     val rate: Float = 1f,
     val lang: Lang = Lang.EN,
@@ -101,7 +105,12 @@ data class PlayerState(
  * The reading engine: turns a [Script] into speech with Android's free built-in TextToSpeech,
  * one sentence at a time so it can pause, skip and highlight precisely.
  */
-class Engine(private val context: Context, private val repo: Repository) {
+class Engine(
+    private val context: Context,
+    private val repo: Repository,
+    /** Optional on-device model for table summaries; null or not installed means Herald's own summary. */
+    private val smart: SmartSummaries? = null,
+) {
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     private val _state = MutableStateFlow(PlayerState(rate = repo.prefs.rate))
@@ -388,7 +397,7 @@ class Engine(private val context: Context, private val repo: Repository) {
         }
         if (!yes) { advanceItem(); return }
         when (val item = f.script.items[gate.item]) {
-            is TableItem -> { f.expansion = TableSummary.summarize(item, tableContext(f.script, gate.item)); f.sentence = 0; speakCurrent() }
+            is TableItem -> summarizeTable(f, gate.item, item)
             is CodeItem -> {
                 f.expansion = listOf("Code, ${item.language}.") + item.code.lines().map { it.trim() }.filter { it.isNotEmpty() }
                 f.sentence = 0
@@ -422,6 +431,36 @@ class Engine(private val context: Context, private val repo: Repository) {
                 wasPlaying -> speakCurrent()
                 else -> update { copy(status = Status.PAUSED) }
             }
+        }
+    }
+
+    /**
+     * Speaks a table summary. With the smart summary model installed, its two or three sentences on what
+     * the table is about replace Herald's opening, and Herald's computed takeaways follow (the small model
+     * can get details wrong; the takeaways are computed from the cells). Without it, or if it fails,
+     * Herald's own summary is spoken.
+     */
+    private fun summarizeTable(f: Frame, index: Int, table: TableItem) {
+        val ctx = tableContext(f.script, index)
+        val parts = TableSummary.parts(table, ctx)
+        val model = smart?.takeIf { it.enabled && it.state.value == SmartState.Ready }
+        update { copy(summaryModel = null) }
+        if (model == null) {
+            f.expansion = parts.all
+            f.sentence = 0
+            speakCurrent()
+            return
+        }
+        val gen = generation
+        update { copy(aside = "Summarizing the table on this phone…") }
+        scope.launch {
+            val lines = model.summarize(table, ctx)
+            if (gen != generation || top !== f || f.item != index) return@launch
+            update { copy(aside = null) }
+            f.expansion = if (lines != null) lines + parts.takeaways + parts.ending else parts.all
+            if (lines != null) update { copy(summaryModel = SmartSummaries.MODEL_NAME) }
+            f.sentence = 0
+            speakCurrent()
         }
     }
 

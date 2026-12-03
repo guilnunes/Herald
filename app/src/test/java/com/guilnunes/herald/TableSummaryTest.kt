@@ -43,7 +43,7 @@ class TableSummaryTest {
         )
         val s = TableSummary.summarize(t)
         assertHas(s, "This table compares 4 tasks: Write brief, Draw icons, Record demo, and Ship.")
-        assertHas(s, "Status: 2 Done, 1 In progress (Record demo), and 1 Blocked (Ship).")
+        assertHas(s, "Status: 2 Done (Write brief and Draw icons), 1 In progress (Record demo), and 1 Blocked (Ship).")
         assertHas(s, "Due runs from 2026-11-02 for Write brief to 2026-12-10 for Record demo; blank for Ship.")
     }
 

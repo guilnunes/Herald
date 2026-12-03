@@ -25,7 +25,7 @@ Every push to `main` builds, tests, signs and publishes a new release with GitHu
 - Own reading view: page title, current section and completion percentage always on top; current sentence highlighted and the word being spoken highlighted word by word. The view scrolls to keep the spoken word on screen; scrolling by hand pauses that for 4 seconds. Voices that send no word positions fall back to the sentence highlight, with the scroll following an estimate of the spoken position.
 - Tap the current section to pause and pick another section.
 - Pauses and asks before:
-  - tables: Summarize or Skip. The summary is built on the phone, no AI model: what the table is about (its heading, what it compares and on which points) and the takeaways computed from the cells (number ranges and which rows hold them, yes and no splits, repeated values, date spans, blank cells). Tables of long free text get the purpose and rows only; tap a row to hear it in full;
+  - tables: Summarize or Skip. The summary is built on the phone, no AI model: what the table is about (its heading, what it compares and on which points) and the takeaways computed from the cells (number ranges and which rows hold them, yes and no splits, repeated values, date spans, blank cells). Tables of long free text get the purpose and rows only; tap a row to hear it in full. Optional smart table summaries (Settings › Smart table summaries): download Qwen3 0.6B (347 MB, Apache 2.0, Wi-Fi only) and it runs on the phone, opening each summary with two or three sentences on what the table is about; Herald's computed takeaways always follow, and Herald's own summary is used whenever the model is off, missing or its reply names a figure that isn't in the table;
   - child pages: Read or Skip, with estimated listening time; after a child page it announces that it is going back to the parent page and section;
   - code blocks: Read or Skip.
 - Offline copies of every opened page, refreshed when the page changed in Notion; remembers where you stopped.
@@ -36,6 +36,7 @@ Every push to `main` builds, tests, signs and publishes a new release with GitHu
 - `data/NotionApi.kt`: REST client (search, page, block children, retries on rate limit).
 - `data/ScriptBuilder.kt`: turns Notion blocks into a flat reading script with sections.
 - `data/TableSummary.kt`: spoken table summaries (purpose and computed takeaways) and row reading.
+- `smart/`: the optional on-device table summary model (`SmartSummaries.kt`: download, check, run with LiteRT-LM; `SmartPrompt.kt`: prompt and reply checks).
 - `data/Repository.kt`: recursive fetch, offline cache, saved pages, preferences.
 - `player/Engine.kt`: sentence-by-sentence TTS engine, gates, child page stack, progress.
 - `player/PlaybackService.kt`: foreground media service, media session, lock screen controls.

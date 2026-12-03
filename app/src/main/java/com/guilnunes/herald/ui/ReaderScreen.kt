@@ -442,6 +442,10 @@ private fun TableBlock(
                 color = MaterialTheme.colorScheme.primary, modifier = Modifier.clickable(onClick = onOpen).padding(horizontal = 16.dp))
             if (current && st.expansion != null) {
                 Column(Modifier.padding(16.dp)) {
+                    st.summaryModel?.let {
+                        Text("Opening by $it on this phone; takeaways computed by Herald", style = MaterialTheme.typography.labelLarge,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(bottom = 4.dp))
+                    }
                     st.expansion.forEachIndexed { i, line ->
                         if (i == st.expansionIndex) {
                             // The summary line being spoken, word by word, and tracked so the screen follows it.

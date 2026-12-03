@@ -13,6 +13,10 @@ import androidx.compose.material3.RadioButton
 import androidx.compose.runtime.DisposableEffect
 import com.guilnunes.herald.data.Lang
 import com.guilnunes.herald.player.VoiceCatalog
+import com.guilnunes.herald.smart.SmartState
+import com.guilnunes.herald.smart.SmartSummaries
+import androidx.compose.material3.LinearProgressIndicator
+import androidx.compose.material3.Switch
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -131,6 +135,10 @@ fun SettingsScreen(vm: MainViewModel) {
                 HorizontalDivider()
                 // ------------------------------------------------ Voice
                 VoiceSection(vm)
+
+                HorizontalDivider()
+                // ------------------------------------------------ Smart table summaries
+                SmartSection(vm)
 
                 HorizontalDivider()
                 // ------------------------------------------------ About
@@ -297,6 +305,83 @@ private fun VoiceSection(vm: MainViewModel) {
                 vm.engine.reloadVoiceSettings()
             },
             onDismiss = { catalog.stopPreview(); pickVoiceFor = null },
+        )
+    }
+}
+
+// ---------------------------------------------------------------- Smart table summaries
+
+/**
+ * The optional table summary model: which model, whether it is installed and in use, download (Wi-Fi only)
+ * and remove. Without it, Herald's own summary is used.
+ */
+@Composable
+private fun SmartSection(vm: MainViewModel) {
+    val smart = vm.smart
+    LaunchedEffect(Unit) { smart.refresh() }
+    val state by smart.state.collectAsStateWithLifecycle()
+    val lastRun by smart.lastRun.collectAsStateWithLifecycle()
+    var enabled by remember { mutableStateOf(smart.enabled) }
+    var confirmRemove by remember { mutableStateOf(false) }
+    val mb = SmartSummaries.SIZE / 1_000_000
+
+    SectionTitle("Smart table summaries")
+    Text(
+        "An optional AI model that runs on this phone and says what a table is about before Herald's own takeaways. " +
+            "Nothing leaves the phone. Without it, Herald summarizes tables by itself.",
+        style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant,
+    )
+    Text("Model: ${SmartSummaries.MODEL_NAME}, $mb MB", style = MaterialTheme.typography.titleMedium)
+    Text(SmartSummaries.MODEL_DETAIL, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+
+    val status = when (val s = state) {
+        SmartState.Unsupported -> "Not available on this phone: the model needs a 64-bit ARM processor."
+        SmartState.NotInstalled -> "Not downloaded. Table summaries use Herald's own summary."
+        is SmartState.Downloading ->
+            if (s.waitingForWifi) "Waiting for Wi-Fi to download (${s.bytes / 1_000_000} of $mb MB)."
+            else "Downloading: ${s.bytes / 1_000_000} of $mb MB."
+        SmartState.Verifying -> "Checking the downloaded file…"
+        SmartState.Ready -> if (enabled) "Downloaded and in use for table summaries." else "Downloaded, but turned off: table summaries use Herald's own summary."
+        is SmartState.Failed -> s.message
+    }
+    Text(
+        status, style = MaterialTheme.typography.bodyLarge,
+        color = if (state is SmartState.Failed) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurface,
+    )
+    (state as? SmartState.Downloading)?.let { s ->
+        LinearProgressIndicator(progress = { (s.bytes.toFloat() / s.total).coerceIn(0f, 1f) }, modifier = Modifier.fillMaxWidth())
+    }
+
+    when (state) {
+        SmartState.NotInstalled, is SmartState.Failed -> {
+            Button(onClick = smart::download, modifier = Modifier.fillMaxWidth().heightIn(min = 56.dp)) { Text("Download ($mb MB, Wi-Fi only)") }
+        }
+        is SmartState.Downloading -> {
+            OutlinedButton(onClick = smart::remove, modifier = Modifier.fillMaxWidth().heightIn(min = 56.dp)) { Text("Cancel download") }
+        }
+        SmartState.Ready -> {
+            Row(
+                Modifier.fillMaxWidth().clickable { enabled = !enabled; smart.enabled = enabled }.heightIn(min = 56.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text("Use for table summaries", style = MaterialTheme.typography.bodyLarge, modifier = Modifier.weight(1f))
+                Switch(checked = enabled, onCheckedChange = { enabled = it; smart.enabled = it })
+            }
+            lastRun?.let { Text(it, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant) }
+            TextButton(onClick = { confirmRemove = true }, modifier = Modifier.fillMaxWidth().heightIn(min = 56.dp)) {
+                Text("Remove the model ($mb MB)", color = MaterialTheme.colorScheme.error)
+            }
+        }
+        else -> Unit
+    }
+
+    if (confirmRemove) {
+        AlertDialog(
+            onDismissRequest = { confirmRemove = false },
+            title = { Text("Remove the model?") },
+            text = { Text("This frees $mb MB. Table summaries go back to Herald's own summary. You can download the model again any time.") },
+            confirmButton = { TextButton(onClick = { confirmRemove = false; smart.remove() }) { Text("Remove") } },
+            dismissButton = { TextButton(onClick = { confirmRemove = false }) { Text("Cancel") } },
         )
     }
 }

@@ -21,7 +21,14 @@ object TableSummary {
     fun prompt(t: TableItem): String =
         "Table with ${t.rowCount - if (t.hasColumnHeader) 1 else 0} rows and ${t.columnCount} columns. Summarize or skip?"
 
-    fun summarize(t: TableItem, ctx: TableContext = TableContext()): List<String> {
+    /** A spoken summary in three parts, so a smart summary can replace [intro] and keep the computed [takeaways]. */
+    data class Parts(val intro: List<String>, val takeaways: List<String>, val ending: List<String>) {
+        val all: List<String> get() = intro + takeaways + ending
+    }
+
+    fun summarize(t: TableItem, ctx: TableContext = TableContext()): List<String> = parts(t, ctx).all
+
+    fun parts(t: TableItem, ctx: TableContext = TableContext()): Parts {
         val out = mutableListOf<String>()
         val header = if (t.hasColumnHeader) t.rows.first().map { it.trim() } else null
         val body = (if (t.hasColumnHeader) t.rows.drop(1) else t.rows).map { r -> r.map { it.trim() } }
@@ -31,10 +38,7 @@ object TableSummary {
         val section = ctx.sectionPath.lastOrNull()?.takeIf { it.isNotBlank() && it != ctx.pageTitle }
         val where = if (section != null) "This table, under “$section”," else "This table"
 
-        if (n == 0) {
-            out += "$where is empty."
-            return out
-        }
+        if (n == 0) return Parts(listOf("$where is empty."), emptyList(), emptyList())
 
         val labels = filled.map { r -> shortLabel(r.firstOrNull { it.isNotBlank() } ?: "") }
         val noun = header?.getOrNull(0)?.let { nounFor(it, n) } ?: if (n == 1) "row" else "rows"
@@ -66,13 +70,13 @@ object TableSummary {
                 columnFact(name, cells, labels)?.let { facts += it }
             }
         }
-        out += facts.take(MAX_FACTS)
-
+        val takeaways = facts.take(MAX_FACTS).toMutableList()
         val empty = body.size - n
-        if (empty > 0) out += "$empty ${if (empty == 1) "row is" else "rows are"} empty."
-        out += "Tap any row on screen to hear it in full."
-        return out
+        if (empty > 0) takeaways += "$empty ${if (empty == 1) "row is" else "rows are"} empty."
+        return Parts(out, takeaways, listOf(TAP_ROW))
     }
+
+    const val TAP_ROW = "Tap any row on screen to hear it in full."
 
     /** The most useful single sentence about one column, or null when nothing stands out. */
     internal fun columnFact(name: String, cells: List<String>, labels: List<String>): String? {
@@ -126,9 +130,10 @@ object TableSummary {
             val groups = idx.groupBy { cells[it].lowercase() }.values.sortedByDescending { it.size }
             if (groups.size == 1 && idx.size >= 2) return "$name is ${cells[idx[0]]} for every row$blankNote."
             if (groups.size in 2..5 && groups.size < idx.size) {
+                // Name the rows of small groups, so "2 Over budget (Engineering and Support)" says which.
                 val parts = groups.map { g ->
                     val v = cells[g[0]]
-                    if (g.size == 1) "1 $v (${labels[g[0]]})" else "${g.size} $v"
+                    if (g.size <= 2 || (g.size <= 3 && groups.size <= 3)) "${g.size} $v (${joinList(g.map { labels[it] })})" else "${g.size} $v"
                 }
                 return "$name: ${joinList(parts)}$blankNote."
             }
