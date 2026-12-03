@@ -85,8 +85,8 @@ class ScriptBuilderTest {
         val t = s.items[0] as TableItem
         assertEquals("Table with 2 rows and 2 columns. Summarize or skip?", TableSummary.prompt(t))
         val summary = TableSummary.summarize(t)
-        assertTrue(summary.any { it == "The columns are Name and Status." })
-        assertTrue(summary.any { it == "The rows are: Alpha and Beta." })
+        assertTrue(summary.first(), summary.first() == "This table compares 2 names: Alpha and Beta.")
+        assertTrue(summary.any { it == "For each, it gives status." })
         assertEquals("Name: Alpha. Status: Done.", TableSummary.rowText(t, 1))
         assertEquals("Name: Beta.", TableSummary.rowText(t, 2))
     }

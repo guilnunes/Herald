@@ -15,6 +15,7 @@ import com.guilnunes.herald.data.Lang
 import com.guilnunes.herald.data.NoteItem
 import com.guilnunes.herald.data.Repository
 import com.guilnunes.herald.data.Script
+import com.guilnunes.herald.data.TableContext
 import com.guilnunes.herald.data.TableItem
 import com.guilnunes.herald.data.TableSummary
 import com.guilnunes.herald.data.TextItem
@@ -23,6 +24,7 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.launch
@@ -64,7 +66,13 @@ data class PlayerState(
     val item: Int = 0,
     /** Range in the current item's display text being spoken. */
     val sentenceRange: IntRange? = null,
+    /**
+     * Word being spoken: in the current item's text, or in the current expansion line when [expansion] is set.
+     * Comes from the voice (onRangeStart); when the voice sends no word ranges it is estimated from time.
+     */
     val wordRange: IntRange? = null,
+    /** True when [wordRange] is a time-based estimate: shown as the sentence only, but still followed on screen. */
+    val wordEstimated: Boolean = false,
     /** Text being spoken that is not part of the page text (prompts, summaries, notices). */
     val aside: String? = null,
     val asideWord: IntRange? = null,
@@ -115,6 +123,11 @@ class Engine(private val context: Context, private val repo: Repository) {
     private var pendingSpeak: (() -> Unit)? = null
     private var spokenPrefixLen = 0
     private var currentSentenceRange: IntRange? = null
+    /** Utterance being spoken (page sentence or expansion line), for the word estimate. */
+    private var utterText = ""
+    private var utterId: String? = null
+    private var rangeSeen = false
+    private var estimateJob: Job? = null
 
     private val audio = context.getSystemService(Context.AUDIO_SERVICE) as AudioManager
     private val attrs = AudioAttributes.Builder()
@@ -375,7 +388,7 @@ class Engine(private val context: Context, private val repo: Repository) {
         }
         if (!yes) { advanceItem(); return }
         when (val item = f.script.items[gate.item]) {
-            is TableItem -> { f.expansion = TableSummary.summarize(item); f.sentence = 0; speakCurrent() }
+            is TableItem -> { f.expansion = TableSummary.summarize(item, tableContext(f.script, gate.item)); f.sentence = 0; speakCurrent() }
             is CodeItem -> {
                 f.expansion = listOf("Code, ${item.language}.") + item.code.lines().map { it.trim() }.filter { it.isNotEmpty() }
                 f.sentence = 0
@@ -410,6 +423,12 @@ class Engine(private val context: Context, private val repo: Repository) {
                 else -> update { copy(status = Status.PAUSED) }
             }
         }
+    }
+
+    /** Page title and the headings above a table, so its summary can say what it is for. */
+    private fun tableContext(script: Script, index: Int): TableContext {
+        val sec = script.items.getOrNull(index)?.section ?: -1
+        return TableContext(script.title, script.sections.getOrNull(sec)?.path.orEmpty())
     }
 
     private fun enterGate(f: Frame, index: Int, item: Item) {
@@ -455,7 +474,7 @@ class Engine(private val context: Context, private val repo: Repository) {
 
         f.expansion?.let { exp ->
             if (f.sentence >= exp.size) { f.expansion = null; advanceItem(); return }
-            update { copy(expansion = exp, expansionIndex = f.sentence, sentenceRange = null, wordRange = null) }
+            update { copy(expansion = exp, expansionIndex = f.sentence, sentenceRange = null, wordRange = null, wordEstimated = false) }
             speak(exp[f.sentence], "x")
             return
         }
@@ -469,7 +488,7 @@ class Engine(private val context: Context, private val repo: Repository) {
                 val prefix = if (item is TextItem && f.sentence == 0) item.spokenPrefix?.let { "$it " } ?: "" else ""
                 currentSentenceRange = r
                 spokenPrefixLen = prefix.length
-                update { copy(sentenceRange = r, wordRange = null, expansion = null, aside = null) }
+                update { copy(sentenceRange = r, wordRange = null, wordEstimated = false, expansion = null, aside = null) }
                 speak(prefix + text.substring(r.first, r.last + 1), "s")
             }
             else -> enterGate(f, f.item, item)
@@ -584,16 +603,49 @@ class Engine(private val context: Context, private val repo: Repository) {
         val gen = id.substringBefore(':').toIntOrNull() ?: return
         if (gen != generation) return
         if (id == asideId) { update { copy(asideWord = start until end) }; return }
-        if (id.endsWith(":x")) return
+        if (id == utterId) { rangeSeen = true; estimateJob?.cancel() }
+        showWord(id, start, end, estimated = false)
+    }
+
+    /** Puts the word at [start, end) of utterance [id] on screen. */
+    private fun showWord(id: String, start: Int, end: Int, estimated: Boolean) {
+        if (id.endsWith(":x")) {
+            update { copy(wordRange = start until end, wordEstimated = estimated) }
+            return
+        }
         val r = currentSentenceRange ?: return
         val s = start - spokenPrefixLen
         if (s < 0) return
-        update { copy(wordRange = (r.first + s) until (r.first + (end - spokenPrefixLen))) }
+        update { copy(wordRange = (r.first + s) until (r.first + (end - spokenPrefixLen)), wordEstimated = estimated) }
+    }
+
+    /**
+     * Some voices never report word ranges. Then the spoken position is estimated from elapsed time and
+     * the speech rate, so the screen still follows long sentences; it is shown as the sentence only.
+     */
+    private fun startWordEstimate(id: String, text: String) {
+        estimateJob?.cancel()
+        utterId = id
+        utterText = text
+        rangeSeen = false
+        val gen = generation
+        estimateJob = scope.launch {
+            val t0 = System.nanoTime()
+            delay(ESTIMATE_AFTER_MS)
+            while (gen == generation && !rangeSeen && _state.value.status == Status.PLAYING) {
+                val seconds = (System.nanoTime() - t0) / 1e9f
+                val pos = (seconds * CHARS_PER_SECOND * _state.value.rate).toInt()
+                if (pos >= utterText.length) break
+                TextUtil.wordAt(utterText, pos)?.let { w -> showWord(id, w.first, w.last + 1, estimated = true) }
+                delay(ESTIMATE_TICK_MS)
+            }
+        }
     }
 
     private fun speak(text: String, tag: String) {
         generation++
         val id = "$generation:$tag"
+        startWordEstimate(id, text)
         tts.speak(text, TextToSpeech.QUEUE_FLUSH, Bundle(), id)
     }
 
@@ -616,6 +668,7 @@ class Engine(private val context: Context, private val repo: Repository) {
     private fun stopSpeech() {
         generation++
         asideId = null
+        estimateJob?.cancel()
         if (ttsReady) tts.stop()
     }
 
@@ -684,6 +737,14 @@ class Engine(private val context: Context, private val repo: Repository) {
             .maxByOrNull { it.quality * 10 - it.latency }
             ?.let { tts.voice = it }
         tts.setSpeechRate(_state.value.rate)
+    }
+
+    private companion object {
+        /** Wait this long for the voice's own word ranges before estimating. */
+        const val ESTIMATE_AFTER_MS = 600L
+        const val ESTIMATE_TICK_MS = 120L
+        /** Typical speaking speed at rate 1.0, in characters per second. */
+        const val CHARS_PER_SECOND = 14.5f
     }
 
     private fun requestFocus() { audio.requestAudioFocus(focusRequest) }

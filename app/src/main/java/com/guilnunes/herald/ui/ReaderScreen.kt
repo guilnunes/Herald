@@ -65,6 +65,11 @@ import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.positionInWindow
 import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.runtime.withFrameNanos
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableLongStateOf
+import androidx.compose.foundation.interaction.collectIsDraggedAsState
+import android.os.SystemClock
+import kotlinx.coroutines.delay
 import androidx.compose.runtime.SideEffect
 import androidx.compose.foundation.gestures.animateScrollBy
 import androidx.compose.ui.text.AnnotatedString
@@ -240,13 +245,27 @@ private fun PageBody(st: PlayerState, engine: Engine) {
     val playing = st.status == Status.PLAYING
     val sentenceStart = st.sentenceRange?.first ?: -1
     val wordStart = st.wordRange?.first ?: -1
+    val expanding = st.expansion != null
 
-    // Follow the sentence being read, not just the paragraph: with large fonts a single
-    // paragraph can be taller than the screen. Runs on every new sentence or item, and when
-    // playback resumes (to come back after manual scrolling). Manual scrolling while paused is left alone.
-    LaunchedEffect(st.item, sentenceStart, wordStart, playing) {
+    // Scrolling by hand while reading pauses following for a few seconds, then it comes back.
+    val dragged by list.interactionSource.collectIsDraggedAsState()
+    var handScrollAt by remember { mutableLongStateOf(0L) }
+    var resumeTick by remember { mutableIntStateOf(0) }
+    LaunchedEffect(dragged) {
+        if (dragged) { handScrollAt = SystemClock.uptimeMillis(); return@LaunchedEffect }
+        if (handScrollAt == 0L) return@LaunchedEffect
+        handScrollAt = SystemClock.uptimeMillis()
+        delay(HAND_SCROLL_PAUSE_MS)
+        resumeTick++
+    }
+
+    // Follow the word being read, not just the paragraph: with large fonts a single paragraph can be
+    // taller than the screen. Runs on every new word, sentence, summary line or item, and when playback
+    // resumes (to come back after manual scrolling). Manual scrolling while paused is left alone.
+    LaunchedEffect(st.item, sentenceStart, wordStart, st.expansionIndex, expanding, playing, resumeTick) {
         val itemChanged = lastFollowed[0] != st.item
         if (!playing && !itemChanged) return@LaunchedEffect
+        if (playing && (dragged || SystemClock.uptimeMillis() - handScrollAt < HAND_SCROLL_PAUSE_MS)) return@LaunchedEffect
         lastFollowed[0] = st.item
         val vp = tracker.viewport?.takeIf { it.isAttached } ?: run { list.scrollToItem(st.item); return@LaunchedEffect }
         val vpTop = vp.positionInWindow().y
@@ -267,7 +286,7 @@ private fun PageBody(st: PlayerState, engine: Engine) {
         val coords = tracker.textCoords?.takeIf { it.isAttached && tracker.item == st.item }
         val layout = tracker.textLayout
         val len = layout?.layoutInput?.text?.length ?: 0
-        val focus = (if (wordStart >= 0) wordStart else sentenceStart).coerceAtMost(len - 1)
+        val focus = (if (wordStart >= 0) wordStart else if (expanding) 0 else sentenceStart).coerceAtMost(len - 1)
         if (coords != null && layout != null && focus >= 0) {
             val line = layout.getLineForOffset(focus)
             val textTop = coords.positionInWindow().y
@@ -303,7 +322,11 @@ private fun PageBody(st: PlayerState, engine: Engine) {
                     is NoteItem -> Text(item.text, style = ReadingStyle, fontStyle = FontStyle.Italic,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         modifier = Modifier.fillMaxWidth().clickable { engine.moveTo(i) }.padding(horizontal = 20.dp, vertical = 8.dp))
-                    is TableItem -> TableBlock(item, current, st, onOpen = { engine.moveTo(i) }, onRow = { r -> engine.speakTableRow(i, r) })
+                    is TableItem -> TableBlock(
+                        item, current, st,
+                        onLaid = if (current) { c, l -> tracker.item = i; tracker.textCoords = c; tracker.textLayout = l } else null,
+                        onOpen = { engine.moveTo(i) }, onRow = { r -> engine.speakTableRow(i, r) },
+                    )
                     is ChildPageItem -> CardBlock("📄  Child page", item.title,
                         subtitle = if (current && st.gate?.kind == GateKind.CHILD) st.gate?.minutes?.let { "About $it min" } else null) { engine.moveTo(i) }
                     is CodeItem -> CodeBlock(item, current, st) { engine.moveTo(i) }
@@ -342,7 +365,7 @@ private fun TextBlock(
             Spacer(Modifier.width(6.dp))
         }
         Text(
-            highlight(item.text, st?.sentenceRange, st?.wordRange),
+            highlight(item.text, st?.sentenceRange, st?.wordRange, st?.wordEstimated == true),
             style = style,
             onTextLayout = { laid[1] = it; report() },
             modifier = Modifier.onGloballyPositioned { c -> laid[0] = c; report() },
@@ -353,15 +376,26 @@ private fun TextBlock(
 /** Literata reading style (Armature, Scriptorium fonts.reading): running text only. Headings, tables, cards, code and controls stay on the UI face. */
 private val ReadingStyle: TextStyle = armatureReadingStyle(ScriptoriumFonts.reading)
 
+/** Pause following the voice for this long after scrolling by hand. */
+private const val HAND_SCROLL_PAUSE_MS = 4000L
+
+/**
+ * The sentence being read gets a soft background; the word being spoken gets a solid one that moves
+ * word by word. An [estimated] word (the voice sends no word ranges) is not drawn: the sentence is.
+ */
 @Composable
-private fun highlight(text: String, sentence: IntRange?, word: IntRange?): AnnotatedString {
+private fun highlight(text: String, sentence: IntRange?, word: IntRange?, estimated: Boolean = false): AnnotatedString {
     val sBg = MaterialTheme.colorScheme.primaryContainer
     val sFg = MaterialTheme.colorScheme.onPrimaryContainer
+    val wBg = MaterialTheme.colorScheme.primary
+    val wFg = MaterialTheme.colorScheme.onPrimary
     return buildAnnotatedString {
         append(text)
         fun ok(r: IntRange) = r.first >= 0 && r.last < text.length && r.first <= r.last
         if (sentence != null && ok(sentence)) addStyle(SpanStyle(background = sBg, color = sFg), sentence.first, sentence.last + 1)
-        if (word != null && ok(word)) addStyle(SpanStyle(fontWeight = FontWeight.Bold, textDecoration = TextDecoration.Underline), word.first, word.last + 1)
+        if (word != null && !estimated && ok(word)) {
+            addStyle(SpanStyle(background = wBg, color = wFg, fontWeight = FontWeight.Bold, textDecoration = TextDecoration.Underline), word.first, word.last + 1)
+        }
     }
 }
 
@@ -381,7 +415,22 @@ private fun CardBlock(label: String, title: String, subtitle: String? = null, on
 }
 
 @Composable
-private fun TableBlock(t: TableItem, current: Boolean, st: PlayerState, onOpen: () -> Unit, onRow: (Int) -> Unit) {
+private fun TableBlock(
+    t: TableItem,
+    current: Boolean,
+    st: PlayerState,
+    onLaid: ((LayoutCoordinates, TextLayoutResult) -> Unit)? = null,
+    onOpen: () -> Unit,
+    onRow: (Int) -> Unit,
+) {
+    // Plain holders: reporting position must not cause recompositions.
+    val laid = remember { arrayOfNulls<Any>(2) }
+    fun report() {
+        val c = laid[0] as? LayoutCoordinates ?: return
+        val l = laid[1] as? TextLayoutResult ?: return
+        onLaid?.invoke(c, l)
+    }
+    if (onLaid != null) SideEffect { report() }
     Surface(
         shape = RoundedCornerShape(16.dp),
         border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
@@ -394,8 +443,17 @@ private fun TableBlock(t: TableItem, current: Boolean, st: PlayerState, onOpen: 
             if (current && st.expansion != null) {
                 Column(Modifier.padding(16.dp)) {
                     st.expansion.forEachIndexed { i, line ->
-                        Text(line, style = MaterialTheme.typography.bodyLarge,
-                            modifier = Modifier.background(if (i == st.expansionIndex) MaterialTheme.colorScheme.primaryContainer else Color.Transparent))
+                        if (i == st.expansionIndex) {
+                            // The summary line being spoken, word by word, and tracked so the screen follows it.
+                            Text(
+                                highlight(line, line.indices, st.wordRange, st.wordEstimated),
+                                style = MaterialTheme.typography.bodyLarge,
+                                onTextLayout = { laid[1] = it; report() },
+                                modifier = Modifier.padding(vertical = 2.dp).onGloballyPositioned { c -> laid[0] = c; report() },
+                            )
+                        } else {
+                            Text(line, style = MaterialTheme.typography.bodyLarge, modifier = Modifier.padding(vertical = 2.dp))
+                        }
                     }
                 }
             }
