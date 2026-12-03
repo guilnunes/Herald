@@ -1,0 +1,64 @@
+name: Screenshots
+
+# Key screens for Armature Design Appraisal (RUN-35 S2): phone, large phone and tablet,
+# light and dark, font 100% and 200%. Rendered on the JVM (Robolectric + Roborazzi), no emulator.
+# On main and variant/* the PNGs are published as assets of a pre-release named screens-<branch>,
+# which the Armature viewer links next to the specimen.
+
+on:
+  push:
+    branches: [main, "variant/**"]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: screenshots-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  screenshots:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 17
+
+      - uses: gradle/actions/setup-gradle@v4
+
+      - name: Record screenshots
+        run: ./gradlew recordRoborazziDebug --console=plain
+
+      - name: Pack
+        run: |
+          ls app/build/screenshots
+          N=$(ls app/build/screenshots/*.png | wc -l)
+          echo "Screens: $N PNG files" >> "$GITHUB_STEP_SUMMARY"
+          cd app/build/screenshots && zip -q ../../../Herald-screens.zip *.png
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Herald-screens
+          path: app/build/screenshots/*.png
+
+      - name: Publish to screens-<branch>
+        if: github.event_name == 'push'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          BRANCH: ${{ github.ref_name }}
+        run: |
+          SLUG=$(echo "$BRANCH" | tr '[:upper:]' '[:lower:]' | sed 's/[^a-z0-9]/-/g')
+          TAG="screens-$SLUG"
+          NOTES="Key screens of $BRANCH at ${GITHUB_SHA::7}, for Armature Design Appraisal. Rebuilt on every push."
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            gh release edit "$TAG" --notes "$NOTES" --prerelease --latest=false
+          else
+            gh release create "$TAG" --target "$GITHUB_SHA" --title "Herald screens ($BRANCH)" --notes "$NOTES" --prerelease --latest=false
+          fi
+          gh release upload "$TAG" app/build/screenshots/*.png Herald-screens.zip --clobber

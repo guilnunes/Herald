@@ -1,8 +1,11 @@
+import java.time.Duration
+
 plugins {
     id("com.android.application")
     id("org.jetbrains.kotlin.android")
     id("org.jetbrains.kotlin.plugin.compose")
     id("org.jetbrains.kotlin.plugin.serialization")
+    id("io.github.takahirom.roborazzi")
 }
 
 val ciVersionCode = (System.getenv("GITHUB_RUN_NUMBER") ?: "1").toInt()
@@ -45,6 +48,23 @@ android {
     }
     kotlinOptions { jvmTarget = "17" }
     buildFeatures { compose = true }
+    // Screenshot tests (Armature RUN-35 S2): Robolectric renders Compose on the JVM, Roborazzi saves PNGs.
+    testOptions { unitTests.isIncludeAndroidResources = true }
+}
+
+roborazzi {
+    outputDir.set(file("build/screenshots"))
+}
+
+// Screenshot tests run in the Screenshots workflow (recordRoborazziDebug), not in the release build.
+tasks.withType<Test>().configureEach {
+    if (name.contains("Release")) exclude("**/screens/**")
+    // A screen that never settles (an endless animation) stops the task instead of hanging CI.
+    timeout.set(Duration.ofMinutes(12))
+    testLogging {
+        events("started", "passed", "failed")
+        showStandardStreams = true
+    }
 }
 
 dependencies {
@@ -63,4 +83,11 @@ dependencies {
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.10.2")
 
     testImplementation("junit:junit:4.13.2")
+    testImplementation("org.robolectric:robolectric:4.14.1")
+    testImplementation("io.github.takahirom.roborazzi:roborazzi:1.43.1")
+    testImplementation("io.github.takahirom.roborazzi:roborazzi-compose:1.43.1")
+    testImplementation("io.github.takahirom.roborazzi:roborazzi-junit-rule:1.43.1")
+    testImplementation("androidx.test:core:1.6.1")
+    testImplementation(composeBom)
+    testImplementation("androidx.compose.ui:ui-test-junit4")
 }
