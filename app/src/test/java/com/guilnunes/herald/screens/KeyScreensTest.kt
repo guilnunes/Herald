@@ -12,7 +12,9 @@ import com.guilnunes.herald.ui.HomeScreen
 import com.guilnunes.herald.ui.MainViewModel
 import com.guilnunes.herald.ui.SettingsScreen
 import com.guilnunes.herald.ui.SetupScreen
+import org.junit.Rule
 import org.junit.Test
+import org.junit.rules.Timeout
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.RuntimeEnvironment
@@ -31,6 +33,9 @@ import org.robolectric.annotation.GraphicsMode
 @Config(sdk = [34], application = HeraldApp::class)
 class KeyScreensTest {
 
+    // A screen that never settles (an endless animation) fails after 4 minutes instead of hanging CI.
+    @get:Rule val timeout: Timeout = Timeout.seconds(240)
+
     private val devices = listOf(
         "phone" to ("w411dp-h891dp" to "xxhdpi"),
         "largephone" to ("w480dp-h1040dp" to "xxhdpi"),
@@ -44,6 +49,7 @@ class KeyScreensTest {
             // Android qualifier order: size, then night mode, then density.
             val (size, dpi) = spec
             RuntimeEnvironment.setQualifiers("$size-$mode-$dpi")
+            println("shoot $screen $device $theme $font")
             val vm = MainViewModel(ApplicationProvider.getApplicationContext())
             captureRoboImage("build/screenshots/${screen}_${device}_${theme}_$font.png") {
                 val d = LocalDensity.current

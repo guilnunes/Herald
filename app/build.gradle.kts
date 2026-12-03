@@ -57,6 +57,10 @@ roborazzi {
 // Screenshot tests run in the Screenshots workflow (recordRoborazziDebug), not in the release build.
 tasks.withType<Test>().configureEach {
     if (name.contains("Release")) exclude("**/screens/**")
+    testLogging {
+        events("started", "passed", "failed")
+        showStandardStreams = true
+    }
 }
 
 dependencies {
