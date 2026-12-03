@@ -46,4 +46,6 @@ Every push to `main` builds, tests, signs and publishes a new release with GitHu
 ./gradlew testReleaseUnitTest assembleRelease
 ```
 
+Key screens (Armature Design Appraisal, RUN-35 S2): `./gradlew recordRoborazziDebug` writes PNGs to `app/build/screenshots/` (setup, home, settings; phone, large phone, tablet; light, dark; font 100% and 200%). On main and `variant/*` the Screenshots workflow publishes them to the pre-release `screens-<branch>`.
+
 Release signing reads `HERALD_KEYSTORE_PATH`, `HERALD_KEYSTORE_PASSWORD`, `HERALD_KEY_ALIAS` and `HERALD_KEY_PASSWORD`; without them the build is signed with the debug key.
