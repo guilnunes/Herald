@@ -7,11 +7,13 @@ import androidx.compose.ui.unit.Density
 import androidx.test.core.app.ApplicationProvider
 import com.github.takahirom.roborazzi.captureRoboImage
 import com.guilnunes.herald.HeraldApp
+import com.guilnunes.herald.ui.Connection
 import com.guilnunes.herald.ui.HeraldTheme
 import com.guilnunes.herald.ui.HomeScreen
 import com.guilnunes.herald.ui.MainViewModel
 import com.guilnunes.herald.ui.SettingsScreen
 import com.guilnunes.herald.ui.SetupScreen
+import kotlinx.coroutines.flow.MutableStateFlow
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
@@ -24,7 +26,8 @@ import org.robolectric.annotation.GraphicsMode
  * Every screen is shot at phone, large phone and tablet, light and dark, font 100% and 200%.
  * Files: app/build/screenshots/<screen>_<device>_<theme>_<font>.png. Run: ./gradlew recordRoborazziDebug
  * No Notion token is set, so nothing reaches the network: Setup is the first-run screen,
- * Home opens on Search with an empty library, Settings shows the connection as "Checking".
+ * Home opens on Search with an empty library. Settings is shown connected (sample workspace), because
+ * the "Checking" spinner never stops and would keep the capture waiting forever.
  */
 @RunWith(RobolectricTestRunner::class)
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
@@ -59,5 +62,15 @@ class KeyScreensTest {
 
     @Test fun home() = shoot("home") { HomeScreen(it) }
 
-    @Test fun settings() = shoot("settings") { SettingsScreen(it) }
+    @Test fun settings() = shoot("settings") { vm ->
+        connected(vm)
+        SettingsScreen(vm)
+    }
+
+    /** Test only: sets the connection state the screen would show after a successful check. */
+    @Suppress("UNCHECKED_CAST")
+    private fun connected(vm: MainViewModel) {
+        val f = MainViewModel::class.java.getDeclaredField("_connection").apply { isAccessible = true }
+        (f.get(vm) as MutableStateFlow<Connection>).value = Connection.Ok(workspace = "Brander", visiblePages = 42, more = false)
+    }
 }
