@@ -57,6 +57,8 @@ roborazzi {
 // Screenshot tests run in the Screenshots workflow (recordRoborazziDebug), not in the release build.
 tasks.withType<Test>().configureEach {
     if (name.contains("Release")) exclude("**/screens/**")
+    // A screen that never settles (an endless animation) stops the task instead of hanging CI.
+    timeout.set(java.time.Duration.ofMinutes(12))
     testLogging {
         events("started", "passed", "failed")
         showStandardStreams = true
