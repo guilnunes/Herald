@@ -26,6 +26,18 @@ object TextUtil {
             }
             .distinct()
 
+    /** The word (run of non-space characters) at or just after [offset], as an inclusive range; null past the end. */
+    fun wordAt(text: String, offset: Int): IntRange? {
+        var i = offset.coerceAtLeast(0)
+        while (i < text.length && text[i].isWhitespace()) i++
+        if (i >= text.length) return null
+        var s = i
+        while (s > 0 && !text[s - 1].isWhitespace()) s--
+        var e = i
+        while (e + 1 < text.length && !text[e + 1].isWhitespace()) e++
+        return s..e
+    }
+
     fun normalizeId(id: String): String {
         val hex = id.replace("-", "").lowercase()
         if (hex.length != 32) return id
