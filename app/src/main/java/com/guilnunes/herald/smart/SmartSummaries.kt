@@ -32,8 +32,11 @@ sealed interface SmartState {
     /** The model runtime has no build for this phone's processor (it needs a 64-bit ARM phone). */
     data object Unsupported : SmartState
     data object NotInstalled : SmartState
-    /** [waitingForWifi]: Android holds the download until the phone is on Wi-Fi. */
-    data class Downloading(val bytes: Long, val total: Long, val waitingForWifi: Boolean) : SmartState
+    /**
+     * [phase]: what Android's download manager says it is doing, in plain words.
+     * [stalledSeconds]: how long the byte count has not moved (0 while it moves).
+     */
+    data class Downloading(val bytes: Long, val total: Long, val phase: String, val stalledSeconds: Int = 0) : SmartState
     data object Verifying : SmartState
     data object Ready : SmartState
     data class Failed(val message: String) : SmartState
@@ -95,7 +98,7 @@ class SmartSummaries(private val context: Context) {
         _state.value = when {
             !supported -> SmartState.Unsupported
             modelFile.isFile && modelFile.length() == SIZE -> SmartState.Ready
-            downloadId >= 0 -> { poll(); SmartState.Downloading(0, SIZE, false) }
+            downloadId >= 0 -> { poll(); _state.value as? SmartState.Downloading ?: SmartState.Downloading(0, SIZE, "Checking the download…") }
             else -> (_state.value as? SmartState.Failed) ?: SmartState.NotInstalled
         }
     }
@@ -107,7 +110,9 @@ class SmartSummaries(private val context: Context) {
             .setTitle("Herald: smart table summaries")
             .setDescription("$MODEL_NAME model, ${SIZE / 1_000_000} MB")
             .setAllowedNetworkTypes(DownloadManager.Request.NETWORK_WIFI)
-            .setAllowedOverMetered(false)
+            // Any Wi-Fi, including networks Android marks as metered (phone hotspots, some routers):
+            // with metered Wi-Fi refused, the download waited forever without saying why.
+            .setAllowedOverMetered(true)
             .setAllowedOverRoaming(false)
             .setNotificationVisibility(DownloadManager.Request.VISIBILITY_VISIBLE)
             .setDestinationInExternalFilesDir(context, "models", "$FILE.part")
@@ -115,8 +120,17 @@ class SmartSummaries(private val context: Context) {
             _state.value = SmartState.Failed("Couldn't start the download: ${it.message}")
             return
         }
-        _state.value = SmartState.Downloading(0, SIZE, false)
+        _state.value = SmartState.Downloading(0, SIZE, "Queued by Android, not started yet.")
         poll()
+    }
+
+    /** Cancels the current download and starts a fresh one (for a download that stopped moving). */
+    fun restartDownload() {
+        pollJob?.cancel()
+        if (downloadId >= 0) runCatching { downloads.remove(downloadId) }
+        downloadId = -1
+        _state.value = SmartState.NotInstalled
+        download()
     }
 
     /** Cancels a download in progress, or deletes the installed model to free the space. */
@@ -138,6 +152,8 @@ class SmartSummaries(private val context: Context) {
     private fun poll() {
         if (pollJob?.isActive == true) return
         pollJob = scope.launch {
+            var lastBytes = -1L
+            var lastMove = System.currentTimeMillis()
             while (true) {
                 val id = downloadId
                 if (id < 0) return@launch
@@ -168,14 +184,28 @@ class SmartSummaries(private val context: Context) {
                         return@launch
                     }
                     else -> {
-                        val waiting = status == DownloadManager.STATUS_PAUSED &&
-                            (reason == DownloadManager.PAUSED_QUEUED_FOR_WIFI || reason == DownloadManager.PAUSED_WAITING_FOR_NETWORK)
-                        _state.value = SmartState.Downloading(bytes.coerceAtLeast(0), SIZE, waiting)
+                        val now = System.currentTimeMillis()
+                        if (bytes != lastBytes) { lastBytes = bytes; lastMove = now }
+                        val stalled = ((now - lastMove) / 1000).toInt()
+                        _state.value = SmartState.Downloading(bytes.coerceAtLeast(0), SIZE, phase(status, reason), stalled)
                     }
                 }
                 delay(1000)
             }
         }
+    }
+
+    /** Android's download status and reason, in plain words. */
+    private fun phase(status: Int, reason: Int): String = when (status) {
+        DownloadManager.STATUS_PENDING -> "Queued by Android, not started yet."
+        DownloadManager.STATUS_RUNNING -> "Downloading."
+        DownloadManager.STATUS_PAUSED -> when (reason) {
+            DownloadManager.PAUSED_QUEUED_FOR_WIFI -> "Waiting for Wi-Fi: Android sees no Wi-Fi connection right now."
+            DownloadManager.PAUSED_WAITING_FOR_NETWORK -> "Waiting for an internet connection."
+            DownloadManager.PAUSED_WAITING_TO_RETRY -> "The connection dropped; Android will retry by itself."
+            else -> "Paused by Android (reason $reason)."
+        }
+        else -> "Android status $status, reason $reason."
     }
 
     /** Checks the downloaded file against the published size and SHA-256 before using it. */

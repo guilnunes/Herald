@@ -214,6 +214,10 @@ private fun openTtsSettings(ctx: Context) {
     }
 }
 
+private fun openDownloads(ctx: Context) {
+    runCatching { ctx.startActivity(Intent(android.app.DownloadManager.ACTION_VIEW_DOWNLOADS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) }
+}
+
 private fun version(ctx: Context): String =
     runCatching { ctx.packageManager.getPackageInfo(ctx.packageName, 0).versionName }.getOrNull()?.let { "v$it" } ?: ""
 
@@ -317,6 +321,7 @@ private fun VoiceSection(vm: MainViewModel) {
  */
 @Composable
 private fun SmartSection(vm: MainViewModel) {
+    val ctx = LocalContext.current
     val smart = vm.smart
     LaunchedEffect(Unit) { smart.refresh() }
     val state by smart.state.collectAsStateWithLifecycle()
@@ -337,9 +342,8 @@ private fun SmartSection(vm: MainViewModel) {
     val status = when (val s = state) {
         SmartState.Unsupported -> "Not available on this phone: the model needs a 64-bit ARM processor."
         SmartState.NotInstalled -> "Not downloaded. Table summaries use Herald's own summary."
-        is SmartState.Downloading ->
-            if (s.waitingForWifi) "Waiting for Wi-Fi to download (${s.bytes / 1_000_000} of $mb MB)."
-            else "Downloading: ${s.bytes / 1_000_000} of $mb MB."
+        is SmartState.Downloading -> "${s.phase} ${s.bytes / 1_000_000} of $mb MB so far." +
+            if (s.stalledSeconds >= 30) " No progress for ${s.stalledSeconds} s." else ""
         SmartState.Verifying -> "Checking the downloaded file…"
         SmartState.Ready -> if (enabled) "Downloaded and in use for table summaries." else "Downloaded, but turned off: table summaries use Herald's own summary."
         is SmartState.Failed -> s.message
@@ -357,6 +361,10 @@ private fun SmartSection(vm: MainViewModel) {
             Button(onClick = smart::download, modifier = Modifier.fillMaxWidth().heightIn(min = 56.dp)) { Text("Download ($mb MB, Wi-Fi only)") }
         }
         is SmartState.Downloading -> {
+            if ((state as SmartState.Downloading).stalledSeconds >= 30) {
+                Button(onClick = smart::restartDownload, modifier = Modifier.fillMaxWidth().heightIn(min = 56.dp)) { Text("Restart the download") }
+            }
+            OutlinedButton(onClick = { openDownloads(ctx) }, modifier = Modifier.fillMaxWidth().heightIn(min = 56.dp)) { Text("Open Android downloads") }
             OutlinedButton(onClick = smart::remove, modifier = Modifier.fillMaxWidth().heightIn(min = 56.dp)) { Text("Cancel download") }
         }
         SmartState.Ready -> {
