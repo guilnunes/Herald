@@ -32,16 +32,18 @@ import org.robolectric.annotation.GraphicsMode
 class KeyScreensTest {
 
     private val devices = listOf(
-        "phone" to "w411dp-h891dp-xxhdpi",
-        "largephone" to "w480dp-h1040dp-xxhdpi",
-        "tablet" to "w800dp-h1280dp-xhdpi",
+        "phone" to ("w411dp-h891dp" to "xxhdpi"),
+        "largephone" to ("w480dp-h1040dp" to "xxhdpi"),
+        "tablet" to ("w800dp-h1280dp" to "xhdpi"),
     )
     private val themes = listOf("light" to "notnight", "dark" to "night")
     private val fonts = listOf("font100" to 1f, "font200" to 2f)
 
     private fun shoot(screen: String, content: @Composable (MainViewModel) -> Unit) {
-        for ((device, size) in devices) for ((theme, mode) in themes) for ((font, scale) in fonts) {
-            RuntimeEnvironment.setQualifiers("$size-$mode")
+        for ((device, spec) in devices) for ((theme, mode) in themes) for ((font, scale) in fonts) {
+            // Android qualifier order: size, then night mode, then density.
+            val (size, dpi) = spec
+            RuntimeEnvironment.setQualifiers("$size-$mode-$dpi")
             val vm = MainViewModel(ApplicationProvider.getApplicationContext())
             captureRoboImage("build/screenshots/${screen}_${device}_${theme}_$font.png") {
                 val d = LocalDensity.current
