@@ -1,3 +1,5 @@
+import java.time.Duration
+
 plugins {
     id("com.android.application")
     id("org.jetbrains.kotlin.android")
@@ -58,7 +60,7 @@ roborazzi {
 tasks.withType<Test>().configureEach {
     if (name.contains("Release")) exclude("**/screens/**")
     // A screen that never settles (an endless animation) stops the task instead of hanging CI.
-    timeout.set(java.time.Duration.ofMinutes(12))
+    timeout.set(Duration.ofMinutes(12))
     testLogging {
         events("started", "passed", "failed")
         showStandardStreams = true
