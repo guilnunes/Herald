@@ -20,6 +20,8 @@ android {
         targetSdk = 35
         versionCode = ciVersionCode
         versionName = "1.0.$ciVersionCode"
+        // Phones only: the smart summary runtime (LiteRT-LM) ships 64-bit ARM; 32-bit ARM keeps Herald without it.
+        ndk { abiFilters += listOf("arm64-v8a", "armeabi-v7a") }
     }
 
     signingConfigs {
@@ -46,8 +48,9 @@ android {
         sourceCompatibility = JavaVersion.VERSION_17
         targetCompatibility = JavaVersion.VERSION_17
     }
-    kotlinOptions { jvmTarget = "17" }
     buildFeatures { compose = true }
+    // Compress native libraries in the APK (the smart summary runtime is about 23 MB uncompressed).
+    packaging { jniLibs { useLegacyPackaging = true } }
     // Screenshot tests (Armature RUN-35 S2): Robolectric renders Compose on the JVM, Roborazzi saves PNGs.
     testOptions { unitTests.isIncludeAndroidResources = true }
 }
@@ -81,6 +84,9 @@ dependencies {
     implementation("com.squareup.okhttp3:okhttp:4.12.0")
     implementation("org.jetbrains.kotlinx:kotlinx-serialization-json:1.8.1")
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.10.2")
+    // Smart table summaries (optional model download): on-device LLM runtime, Apache 2.0.
+    // 0.19.1, not 0.20.x: 0.20 ships Java 25 bytecode, which this Android toolchain can't dex yet.
+    implementation("com.google.ai.edge.litertlm:litertlm-android:0.19.1")
 
     testImplementation("junit:junit:4.13.2")
     testImplementation("org.robolectric:robolectric:4.14.1")
@@ -90,4 +96,8 @@ dependencies {
     testImplementation("androidx.test:core:1.6.1")
     testImplementation(composeBom)
     testImplementation("androidx.compose.ui:ui-test-junit4")
+}
+
+kotlin {
+    compilerOptions { jvmTarget.set(org.jetbrains.kotlin.gradle.dsl.JvmTarget.JVM_17) }
 }

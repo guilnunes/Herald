@@ -35,6 +35,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     private val herald = app as HeraldApp
     val repo = herald.repo
     val engine = herald.engine
+    val smart = herald.smart
 
     private val _screen = MutableStateFlow(if (repo.prefs.token == null) Screen.SETUP else Screen.HOME)
     val screen: StateFlow<Screen> = _screen
